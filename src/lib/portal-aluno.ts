@@ -132,7 +132,10 @@ export async function minhasPresencas(
   if (!supabase) return { itens: [], temMais: false };
   let consulta = supabase
     .from("presencas")
-    .select("id, data, checkin_em, turma_id, origem")
+    // Nome da turma pela FK composta (academia_id, turma_id), na mesma
+    // consulta: uma leitura à parte do catálogo pode vir cortada pelo limite
+    // de linhas da API e deixar presença sem o nome.
+    .select("id, data, checkin_em, origem, turmas!presencas_academia_id_turma_id_fkey(nome)")
     .eq("academia_id", aluno.academia_id)
     .eq("aluno_id", aluno.id);
   if (depoisDe) {
@@ -142,26 +145,21 @@ export async function minhasPresencas(
       `data.lt.${d},and(data.eq.${d},checkin_em.lt."${c}"),and(data.eq.${d},checkin_em.eq."${c}",id.lt.${id})`
     );
   }
-  const [presencas, turmas] = await Promise.all([
-    consulta
-      .order("data", { ascending: false })
-      .order("checkin_em", { ascending: false })
-      .order("id", { ascending: false })
-      // Uma linha a mais só para saber se há outra página.
-      .limit(PRESENCAS_POR_PAGINA + 1),
-    supabase.from("turmas").select("id, nome").eq("academia_id", aluno.academia_id),
-  ]);
+  const presencas = await consulta
+    .order("data", { ascending: false })
+    .order("checkin_em", { ascending: false })
+    .order("id", { ascending: false })
+    // Uma linha a mais só para saber se há outra página.
+    .limit(PRESENCAS_POR_PAGINA + 1);
   if (presencas.error) throw presencas.error;
-  if (turmas.error) throw turmas.error;
 
-  const nome = new Map((turmas.data ?? []).map((t) => [t.id, t.nome]));
   const linhas = presencas.data ?? [];
   return {
     itens: linhas.slice(0, PRESENCAS_POR_PAGINA).map((p) => ({
       id: p.id,
       data: p.data,
       checkin_em: p.checkin_em,
-      turma: nome.get(p.turma_id) ?? "Turma",
+      turma: p.turmas?.nome ?? "Turma",
       origem: p.origem as MinhaPresenca["origem"],
     })),
     temMais: linhas.length > PRESENCAS_POR_PAGINA,

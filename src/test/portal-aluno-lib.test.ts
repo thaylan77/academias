@@ -111,18 +111,18 @@ describe("Portal do aluno: leituras", () => {
 
   it("presenças: filtra pela academia e pelo aluno, mais recente primeiro, com o nome da turma e uma linha a mais para saber se há outra página", async () => {
     const linhas = Array.from({ length: 31 }, (_, i) => ({
-      id: "p" + i, data: "2026-10-01", checkin_em: "2026-10-01T22:00:00.123456+00:00", turma_id: i === 0 ? "t-sumiu" : "t1", origem: "qrcode",
+      id: "p" + i, data: "2026-10-01", checkin_em: "2026-10-01T22:00:00.123456+00:00", turmas: i === 0 ? null : { nome: "Adulto Noite" }, origem: "qrcode",
     }));
-    const cliente = clienteFalso({
-      presencas: { data: linhas, error: null },
-      turmas: { data: [{ id: "t1", nome: "Adulto Noite" }], error: null },
-    });
+    const cliente = clienteFalso({ presencas: { data: linhas, error: null } });
     const lib = await carregarComCliente(cliente);
     const r = await lib.minhasPresencas({ id: "a1", academia_id: "acad-a" });
 
     expect(filtros(cliente.chamadas, "presencas")).toEqual([["academia_id", "acad-a"], ["aluno_id", "a1"]]);
-    expect(filtros(cliente.chamadas, "turmas")).toEqual([["academia_id", "acad-a"]]);
+    // Nome da turma embutido pela FK composta, na mesma consulta: sem leitura
+    // à parte do catálogo, que o limite de linhas da API poderia cortar.
+    expect(cliente.chamadas.filter((c) => c.tabela === "turmas")).toEqual([]);
     const de = (metodo: string) => cliente.chamadas.filter((c) => c.tabela === "presencas" && c.metodo === metodo).map((c) => c.args);
+    expect(de("select")).toEqual([["id, data, checkin_em, origem, turmas!presencas_academia_id_turma_id_fkey(nome)"]]);
     expect(de("order")).toEqual([["data", { ascending: false }], ["checkin_em", { ascending: false }], ["id", { ascending: false }]]);
     expect(de("limit")).toEqual([[31]]);
     expect(de("or")).toEqual([]);
@@ -148,14 +148,12 @@ describe("Portal do aluno: leituras", () => {
     expect(filtros(cliente.chamadas, "presencas")).toEqual([["academia_id", "acad-a"], ["aluno_id", "a1"]]);
   });
 
-  it("presenças: última página sem linha a mais; erro de qualquer leitura sobe", async () => {
-    const ultima = clienteFalso({ presencas: { data: [{ id: "p1", data: "2026-10-01", turma_id: "t1", origem: "recepcao" }], error: null } });
+  it("presenças: última página sem linha a mais; erro da leitura sobe", async () => {
+    const ultima = clienteFalso({ presencas: { data: [{ id: "p1", data: "2026-10-01", turmas: { nome: "Kids" }, origem: "recepcao" }], error: null } });
     expect((await (await carregarComCliente(ultima)).minhasPresencas({ id: "a1", academia_id: "acad-a" })).temMais).toBe(false);
-    for (const tabela of ["presencas", "turmas"]) {
-      const cliente = clienteFalso({ [tabela]: { data: null, error: { message: "falhou " + tabela } } });
-      await expect((await carregarComCliente(cliente)).minhasPresencas({ id: "a1", academia_id: "acad-a" }))
-        .rejects.toEqual({ message: "falhou " + tabela });
-    }
+    const cliente = clienteFalso({ presencas: { data: null, error: { message: "falhou presencas" } } });
+    await expect((await carregarComCliente(cliente)).minhasPresencas({ id: "a1", academia_id: "acad-a" }))
+      .rejects.toEqual({ message: "falhou presencas" });
   });
 
   it.each(["vw_graduacao_atual", "vw_progresso_graduacao", "modalidades"])("graduação: erro em %s sobe", async (tabela) => {
