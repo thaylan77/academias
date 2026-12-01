@@ -123,7 +123,7 @@ Não gaste rodada de revisor com teste de ambiente ou de ferramenta.
 ### 5.3 Primeira revisão: Gemini (plugin do Antigravity)
 
 Em PR de **front**, em PR de **risco** (financeiro, segurança/RLS) e em
-**todo PR só de testes ou só de documentação**. Nos demais, vá direto ao 5.4.
+**todo PR só de testes ou só de documentação**. Nos demais, vá direto ao 5.3.1.
 
 ```bash
 scripts/revisao-externa.sh gemini "$(git rev-parse HEAD)" "<saída>" "<foco>"
@@ -171,16 +171,21 @@ Depois:
 
 ### 5.3.1 Comentários da Action "Segurança"
 
-O workflow `Segurança` (`.github/workflows/seguranca.yml`) comenta sozinho
-os achados de segurança em cada push de PR aberto pelo dono do repositório.
-É informativo: não é check exigido e **não decide nada**.
+Vale para **todo PR**, com ou sem Gemini. O workflow `Segurança`
+(`.github/workflows/seguranca.yml`) roda a cada push de PR aberto pelo dono
+do repositório e comenta sozinho os achados. É informativo: não é check
+exigido e **não decide nada**.
 
-- Faça a triagem dos comentários dele **junto com a do Gemini**, no mesmo
-  comentário e no mesmo formato: cada achado com fundamento é corrigido ou
-  vira issue; cada um sem fundamento leva uma linha dizendo por que não
-  procede.
-- Se a Action não rodou (segredo ausente, branch andou durante a análise,
-  PR de outro autor), diga isso no PR; não trate como revisão limpa.
+- Faça a triagem dos comentários dele no mesmo formato da do Gemini (e no
+  mesmo comentário, quando houver Gemini): cada achado com fundamento é
+  corrigido ou vira issue; cada um sem fundamento leva uma linha dizendo por
+  que não procede.
+- Como ela roda de novo a cada push, a triagem não é de uma vez só: **antes
+  do merge** (passo 7), confira a execução do `Segurança` no head atual e
+  inclua na triagem os comentários que chegaram depois da última.
+- Se a Action não rodou, falhou ou não terminou no head atual (segredo
+  ausente, branch andou durante a análise, PR de outro autor), diga isso no
+  PR; não trate como revisão limpa.
 - O `requesting-code-review` do superpowers não substitui nem o Gemini, nem a
   Action, nem o Codex.
 
@@ -262,7 +267,11 @@ Mescle (squash) só se **todos** valerem, conferidos pela API nesta ordem:
 5. a branch está atualizada com `main` (a trava do `main` recusa o merge se
    não estiver);
 6. se o PR enfraquece uma trava, o dono do projeto deu o ok explícito na
-   sessão.
+   sessão;
+7. a execução do `Segurança` no head atual foi conferida (5.3.1): os
+   comentários dela estão na triagem, ou o PR registra que ela não rodou,
+   falhou ou não terminou. O resultado dela não bloqueia o merge; a falta da
+   conferência, sim.
 
 Se qualquer item falhar, não mescle e avise.
 
