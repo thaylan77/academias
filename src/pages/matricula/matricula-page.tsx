@@ -3,7 +3,7 @@ import {
   AcademiaPublica,
   MatriculaOnlinePayload,
 } from "../../types/app";
-import { obterAcademiaPublica, submeterMatriculaOnline } from "../../lib/supabase";
+import { buscarAcademiaPublica, submeterMatriculaOnline } from "../../lib/supabase";
 import {
   cn,
   formatarCPF,
@@ -138,7 +138,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     setErroMsg(null);
     setEnviada(null);
     try {
-      const data = await obterAcademiaPublica(slug);
+      const data = await buscarAcademiaPublica(slug);
       setAcademia(data);
       if (data && data.planos.length > 0) {
         setPlanoId(data.planos[0].id);

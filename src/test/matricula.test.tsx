@@ -56,7 +56,7 @@ describe("Tela de Matrícula Online", () => {
 
   it("falha ao carregar não vira 'matrículas fechadas': mostra o erro e deixa tentar de novo", async () => {
     const obter = vi
-      .spyOn(supabaseLib, "obterAcademiaPublica")
+      .spyOn(supabaseLib, "buscarAcademiaPublica")
       .mockRejectedValueOnce(new Error("rede"));
     render(<MatriculaPage slug="honor-demo-a" />);
 

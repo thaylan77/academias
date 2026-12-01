@@ -75,25 +75,47 @@ export function criarClienteIsolado() {
   });
 }
 
-// Helper unificado para buscar dados públicos da academia
-export async function obterAcademiaPublica(slug: string): Promise<AcademiaPublica | null> {
+/**
+ * Dados públicos da academia, distinguindo os dois "não deu": `null` é só
+ * academia não encontrada; falha técnica (rede, erro da RPC, resposta
+ * ilegível) sobe como erro, para a tela oferecer "Tentar de novo" em vez de
+ * dizer que a academia não aceita matrículas. Sem Supabase configurado, usa
+ * os dados de demonstração (só em DEV).
+ */
+export async function buscarAcademiaPublica(slug: string): Promise<AcademiaPublica | null> {
   const slugNormalizado = slug.toLowerCase().trim();
 
   if (supabase) {
+    const { data, error } = await supabase.rpc("academia_publica", {
+      p_slug: slugNormalizado,
+    });
+    if (error) {
+      throw error;
+    }
+    return lerAcademiaPublica(data);
+  }
+
+  return academiaPublicaDemo(slug);
+}
+
+// Helper unificado para buscar dados públicos da academia. Falha técnica vira
+// null (e, em DEV, a demonstração): quem precisa distinguir usa
+// buscarAcademiaPublica.
+export async function obterAcademiaPublica(slug: string): Promise<AcademiaPublica | null> {
+  if (supabase) {
     try {
-      const { data, error } = await supabase.rpc("academia_publica", {
-        p_slug: slugNormalizado,
-      });
-      if (error) {
-        throw error;
-      }
-      return lerAcademiaPublica(data);
+      return await buscarAcademiaPublica(slug);
     } catch (e) {
       console.warn("Falha ao consultar Supabase, caindo no mock se disponível:", e);
     }
   }
 
-  // Fallback para simulação local / preview (apenas DEV)
+  return academiaPublicaDemo(slug);
+}
+
+// Fallback para simulação local / preview (apenas DEV)
+function academiaPublicaDemo(slug: string): AcademiaPublica | null {
+  const slugNormalizado = slug.toLowerCase().trim();
   if (import.meta.env.DEV) {
     if (slugNormalizado === "honor-demo-a" || slugNormalizado === "demo") {
       return ACADEMIA_DEMO_A;
