@@ -32,8 +32,11 @@ select extensions.dblink_exec('prep', $f$
   insert into public.academias (id, nome, slug, status) values
     ('fe500000-0000-4000-8000-00000000000a', 'Lote A', 'lote-a', 'ativa'),
     ('fe500000-0000-4000-8000-00000000000c', 'Lote C', 'lote-c', 'suspensa');
+  -- Fuso inválido legado (gravado antes do gatilho academias_fuso_valido).
+  alter table public.academias disable trigger academias_fuso_valido;
   insert into public.academias (id, nome, slug, status, fuso) values
     ('00000000-0000-4000-8000-0000000fe500', 'Lote Zero', 'lote-zero', 'trial', 'Fuso/Invalido');
+  alter table public.academias enable trigger academias_fuso_valido;
   insert into public.planos (id, academia_id, nome, valor, ativo) values
     ('fe500000-0000-4000-8000-0000000004a1', 'fe500000-0000-4000-8000-00000000000a', 'Mensal', 150, true),
     ('fe500000-0000-4000-8000-0000000004c1', 'fe500000-0000-4000-8000-00000000000c', 'Mensal', 150, true);

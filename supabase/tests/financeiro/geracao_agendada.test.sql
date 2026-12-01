@@ -26,8 +26,12 @@ insert into public.academias (id, nome, slug, status) values
   ('fe400000-0000-4000-8000-00000000000b', 'Agendada B', 'agendada-b', 'ativa'),
   ('fe400000-0000-4000-8000-00000000000c', 'Agendada C', 'agendada-c', 'suspensa'),
   ('fe400000-0000-4000-8000-00000000000d', 'Agendada D', 'agendada-d', 'ativa');
+-- Fuso inválido legado: gravado antes do gatilho academias_fuso_valido, que
+-- passou a recusar fuso inválido em gravações novas.
+alter table public.academias disable trigger academias_fuso_valido;
 insert into public.academias (id, nome, slug, status, fuso) values
   ('fe400000-0000-4000-8000-00000000000e', 'Agendada E', 'agendada-e', 'trial', 'Fuso/Invalido');
+alter table public.academias enable trigger academias_fuso_valido;
 
 insert into public.membros_academia (academia_id, user_id, papel) values
   ('fe400000-0000-4000-8000-00000000000a', 'fe400000-0000-4000-8000-0000000000a1', 'dono'),
