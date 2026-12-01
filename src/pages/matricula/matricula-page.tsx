@@ -477,7 +477,10 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-10 space-y-10">
+        <form onSubmit={handleSubmit} className="mt-10">
+          {/* Durante o envio nada se edita: a resposta (aceite ou recusa) é
+              sempre sobre os dados que estão na tela. */}
+          <fieldset disabled={submitting} className="m-0 min-w-0 space-y-10 border-0 p-0">
           <Etapa numero={1} titulo="Turmas e plano" descricao="Marque as turmas que pretende frequentar.">
             {academia.turmas.length === 0 ? (
               <p className="text-base text-faixa/70">
@@ -582,6 +585,8 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                   value={dataNascimento}
                   onChange={(e) => {
                     setDataNascimento(e.target.value);
+                    // O aviso de responsável era sobre a data recusada.
+                    if (responsavelExigidoPara !== null) setErroMsg(null);
                   }}
                   className={CAMPO}
                   aria-describedby={idade !== null ? "idadeCalculada" : undefined}
@@ -819,6 +824,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
               {submitting ? "Enviando..." : "Enviar matrícula"}
             </Button>
           </section>
+          </fieldset>
         </form>
       </div>
     </div>
