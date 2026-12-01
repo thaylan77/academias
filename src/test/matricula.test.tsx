@@ -484,3 +484,16 @@ describe("Telefone da matrícula: E.164 e erro junto do campo", () => {
     expect(await screen.findByRole("alert")).toHaveFocus();
   });
 });
+
+describe("Telefone da matrícula: DDD e formato", () => {
+  it("telefoneCompleto exige DDD em uso e celular com 9 ou fixo de 2 a 5", async () => {
+    const { telefoneCompleto } = await import("../pages/matricula/matricula-page");
+    expect(telefoneCompleto("(11) 98888-7777")).toBe(true);
+    expect(telefoneCompleto("(55) 99999-8888")).toBe(true);
+    expect(telefoneCompleto("(21) 3333-4444")).toBe(true);
+    expect(telefoneCompleto("(00) 00000-0000")).toBe(false);
+    expect(telefoneCompleto("(20) 98888-7777")).toBe(false);
+    expect(telefoneCompleto("(11) 88888-7777")).toBe(false);
+    expect(telefoneCompleto("(11) 9888-7777")).toBe(false);
+  });
+});

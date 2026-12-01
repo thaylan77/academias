@@ -71,3 +71,20 @@ describe("Funções Utilitárias e Validações", () => {
     expect(formatarDiaSemana(-1)).toBe("");
   });
 });
+
+describe("calcularIdade: data civil, sem UTC", () => {
+  // Data local fixa: 1º de dezembro de 2026, 22h (no Brasil, já 2 de dezembro em UTC).
+  const hoje = new Date(2026, 11, 1, 22, 0, 0);
+
+  it("na véspera dos 18 anos ainda tem 17; no dia, 18", () => {
+    expect(calcularIdade("2008-12-02", hoje)).toBe(17);
+    expect(calcularIdade("2008-12-01", hoje)).toBe(18);
+    expect(calcularIdade("2008-11-30", hoje)).toBe(18);
+  });
+
+  it("data inválida ou vazia dá null", () => {
+    expect(calcularIdade("", hoje)).toBeNull();
+    expect(calcularIdade("2008-13-01", hoje)).toBeNull();
+    expect(calcularIdade("01/12/2008", hoje)).toBeNull();
+  });
+});
