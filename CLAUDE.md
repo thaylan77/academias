@@ -19,6 +19,9 @@
   `.claude/skills/` (com `ORIGEM.md`) ou marketplace com `ref` num sha em
   `.claude/settings.json`. Nunca um marketplace que segue `main`. Trocar a
   versão é um PR com revisão do Codex.
+- Marketplace fixado por sha exige **Claude Code v2.1.324 ou mais novo**
+  (`claude --version`). Versão anterior não carrega o plugin nem o hook dele:
+  atualize antes de trabalhar no projeto.
 - O plugin **superpowers** (fixado na v7.0.2) está habilitado. Use as skills
   dele como método de trabalho (brainstorming, TDD, depuração sistemática,
   verificação antes de concluir), mas **este arquivo, o AGENTS.md e o
