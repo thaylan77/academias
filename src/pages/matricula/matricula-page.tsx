@@ -22,30 +22,23 @@ import { Label } from "../../components/ui/label";
 const ETAPAS = 4;
 
 /**
- * Telefone digitado, colado ou preenchido pelo navegador. Nunca corta
- * dígitos: número com mais de 11 dígitos fica visível, sem máscara, e o
- * envio recusa (telefoneCompleto).
+ * Telefone digitado, colado ou preenchido pelo navegador. Nunca corta nem
+ * troca dígitos: número com mais de 11 dígitos fica visível, sem máscara, e
+ * o envio recusa (telefoneCompleto), pedindo só DDD e número.
  *
- * O código do país sai quando o valor vem com "+55", ou quando o valor
- * inteiro chega de uma vez (colagem, preenchimento automático, troca do
- * texto todo, mesmo do mesmo tamanho) com 12 ou 13 dígitos começando por
- * 55. Quem digita caractere a caractere ou apaga (`digitando`) mantém o 55:
- * é DDD (RS).
+ * Só o "+55" explícito é tirado como código do país. Sem "+", um 55 no
+ * começo é sempre DDD (RS): adivinhar o código do país por tamanho ou por
+ * tipo de colagem já trocou DDD em casos de colagem parcial.
  */
-export function telefoneNacional(novo: string, digitando: boolean): string {
-  let digitos = novo.replace(/\D/g, "");
-  if (novo.trim().startsWith("+55")) {
+export function telefoneNacional(novo: string): string {
+  const texto = novo.trim();
+  let digitos = texto.replace(/\D/g, "");
+  if (texto.startsWith("+55")) {
     digitos = digitos.slice(2);
-  } else if (
-    !novo.trim().startsWith("+") &&
-    !digitando &&
-    digitos.startsWith("55") &&
-    (digitos.length === 12 || digitos.length === 13)
-  ) {
-    digitos = digitos.slice(2);
+  } else if (texto.startsWith("+")) {
+    // Outro país: fica como veio, com o "+", e o envio recusa.
+    return `+${digitos}`;
   }
-  // Outro país (+ sem 55): fica como veio, com o "+", e o envio recusa.
-  if (novo.trim().startsWith("+") && !novo.trim().startsWith("+55")) return `+${digitos}`;
   return digitos.length <= 11 ? formatarTelefone(digitos) : digitos;
 }
 
@@ -54,16 +47,6 @@ export function telefoneCompleto(telefone: string): boolean {
   if (telefone.trim().startsWith("+")) return false;
   const n = telefone.replace(/\D/g, "").length;
   return n === 10 || n === 11;
-}
-
-/**
- * Se a mudança veio de digitar um caractere ou de apagar. Colagem
- * (`insertFromPaste`), preenchimento automático (`insertReplacementText` ou
- * sem `inputType`) e soltar texto contam como "de uma vez".
- */
-function foiDigitado(e: React.ChangeEvent<HTMLInputElement>): boolean {
-  const tipo = (e.nativeEvent as InputEvent).inputType ?? "";
-  return tipo === "insertText" || tipo.startsWith("delete");
 }
 
 const CAMPO =
@@ -267,11 +250,11 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
 
     // A recepção confirma pelo WhatsApp: número incompleto não pode passar.
     if (!telefoneCompleto(telefone)) {
-      setErroMsg("Confira o WhatsApp: informe o DDD e o número, com 10 ou 11 dígitos.");
+      setErroMsg("Confira o WhatsApp: informe só o DDD e o número (10 ou 11 dígitos), sem o código do país.");
       return;
     }
     if (isMenor && responsavelTelefone.trim() && !telefoneCompleto(responsavelTelefone)) {
-      setErroMsg("Confira o WhatsApp do responsável: informe o DDD e o número, com 10 ou 11 dígitos.");
+      setErroMsg("Confira o WhatsApp do responsável: informe só o DDD e o número (10 ou 11 dígitos), sem o código do país.");
       return;
     }
 
@@ -565,7 +548,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                   autoComplete="tel-national"
                   placeholder="(00) 00000-0000"
                   value={telefone}
-                  onChange={(e) => setTelefone(telefoneNacional(e.target.value, foiDigitado(e)))}
+                  onChange={(e) => setTelefone(telefoneNacional(e.target.value))}
                   className={CAMPO}
                   required
                 />
@@ -624,7 +607,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                       type="tel"
                       placeholder="(00) 00000-0000"
                       value={responsavelTelefone}
-                      onChange={(e) => setResponsavelTelefone(telefoneNacional(e.target.value, foiDigitado(e)))}
+                      onChange={(e) => setResponsavelTelefone(telefoneNacional(e.target.value))}
                       className={CAMPO}
                     />
                   </div>
