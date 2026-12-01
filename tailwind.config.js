@@ -48,6 +48,11 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Matrícula pública (tokens em src/index.css).
+        algodao: "hsl(var(--algodao) / <alpha-value>)",
+        faixa: "hsl(var(--faixa) / <alpha-value>)",
+        tatame: "hsl(var(--tatame) / <alpha-value>)",
+        ponteira: "hsl(var(--ponteira) / <alpha-value>)",
       },
       borderRadius: {
         lg: "var(--radius)",

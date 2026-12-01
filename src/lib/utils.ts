@@ -28,15 +28,24 @@ export function formatarMoeda(valor: number): string {
   }).format(valor);
 }
 
-export function calcularIdade(dataNascimento: string): number | null {
-  if (!dataNascimento) return null;
-  const hoje = new Date();
-  const nascimento = new Date(dataNascimento);
-  if (isNaN(nascimento.getTime())) return null;
+/**
+ * Idade em anos completos na data civil de hoje. A data de nascimento
+ * (AAAA-MM-DD, como vem do campo de data) é lida pelos componentes: nada de
+ * `new Date("AAAA-MM-DD")`, que é meia-noite UTC e, no Brasil, vira o dia
+ * anterior e antecipava o aniversário (aos 18 anos, a página escondia o
+ * responsável que o banco ainda exigia).
+ */
+export function calcularIdade(dataNascimento: string, hoje: Date = new Date()): number | null {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dataNascimento ?? "");
+  if (!partes) return null;
+  const ano = Number(partes[1]);
+  const mes = Number(partes[2]);
+  const dia = Number(partes[3]);
+  if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
 
-  let idade = hoje.getFullYear() - nascimento.getFullYear();
-  const m = hoje.getMonth() - nascimento.getMonth();
-  if (m < 0 || (m === 0 && hoje.getDate() < nascimento.getDate())) {
+  let idade = hoje.getFullYear() - ano;
+  const mesHoje = hoje.getMonth() + 1;
+  if (mesHoje < mes || (mesHoje === mes && hoje.getDate() < dia)) {
     idade--;
   }
   return idade;

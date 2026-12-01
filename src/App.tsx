@@ -156,7 +156,7 @@ function AppPublico() {
           // A chave por aba faz o aviso de falha sumir ao trocar de tela.
           <FalhaAoCarregar key={activeTab}>
           <Suspense fallback={<CarregandoTela />}>
-            {activeTab === "matricula" && <MatriculaPage slug={slug} />}
+            {activeTab === "matricula" && <MatriculaPage key={slug} slug={slug} />}
             {activeTab === "totem" && (
               <TotemPage
                 slug={slug}

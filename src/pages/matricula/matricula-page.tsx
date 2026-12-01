@@ -1,36 +1,146 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AcademiaPublica,
   MatriculaOnlinePayload,
 } from "../../types/app";
-import { obterAcademiaPublica, submeterMatriculaOnline } from "../../lib/supabase";
+import { buscarAcademiaPublica, submeterMatriculaOnline } from "../../lib/supabase";
 import {
+  cn,
   formatarCPF,
   formatarTelefone,
   formatarMoeda,
   formatarDiaSemana,
   calcularIdade,
 } from "../../lib/utils";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { Badge } from "../../components/ui/badge";
-import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
-import {
-  CheckCircle2,
-  AlertTriangle,
-  Clock,
-  Calendar,
-  User,
-  ShieldCheck,
-  Phone,
-  Mail,
-  HeartPulse,
-  Award,
-  ArrowRight,
-  Sparkles,
-} from "lucide-react";
+
+// Matrícula pública: tema claro próprio (tokens algodao, faixa, tatame e
+// ponteira em src/index.css), separado do resto do app, que é escuro.
+
+const ETAPAS = 4;
+
+/**
+ * Telefone digitado, colado ou preenchido pelo navegador. Nunca corta nem
+ * troca dígitos: número com mais de 11 dígitos fica visível, sem máscara, e
+ * o envio recusa (telefoneCompleto), pedindo só DDD e número.
+ *
+ * Só o "+55" explícito é tirado como código do país. Sem "+", um 55 no
+ * começo é sempre DDD (RS): adivinhar o código do país por tamanho ou por
+ * tipo de colagem já trocou DDD em casos de colagem parcial.
+ */
+export function telefoneNacional(novo: string): string {
+  const texto = novo.trim();
+  let digitos = texto.replace(/\D/g, "");
+  if (texto.startsWith("+55")) {
+    digitos = digitos.slice(2);
+  } else if (texto.startsWith("+")) {
+    // Outro país: fica como veio, com o "+", e o envio recusa.
+    return `+${digitos}`;
+  }
+  return digitos.length <= 11 ? formatarTelefone(digitos) : digitos;
+}
+
+// DDDs em uso no Brasil (Anatel).
+const DDDS = new Set([
+  11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 24, 27, 28, 31, 32, 33, 34, 35, 37, 38,
+  41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 53, 54, 55, 61, 62, 63, 64, 65, 66, 67, 68, 69,
+  71, 73, 74, 75, 77, 79, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+  91, 92, 93, 94, 95, 96, 97, 98, 99,
+]);
+
+/**
+ * Telefone brasileiro utilizável: DDD em uso + celular (11 dígitos, começa
+ * com 9) ou fixo (10 dígitos, começa de 2 a 5). Número de outro país, não.
+ */
+export function telefoneCompleto(telefone: string): boolean {
+  if (telefone.trim().startsWith("+")) return false;
+  const d = telefone.replace(/\D/g, "");
+  if (!DDDS.has(Number(d.slice(0, 2)))) return false;
+  if (d.length === 11) return d[2] === "9";
+  if (d.length === 10) return d[2] >= "2" && d[2] <= "5";
+  return false;
+}
+
+/**
+ * Telefone completo em E.164 (55 + DDD + número), como o banco guarda; null
+ * se não estiver completo. Mesmo formato de `telefoneE164` em lib/alunos,
+ * repetido aqui para a página pública não carregar o código do painel.
+ */
+export function telefoneE164(telefone: string): string | null {
+  return telefoneCompleto(telefone) ? `55${telefone.replace(/\D/g, "")}` : null;
+}
+
+const CAMPO =
+  "mt-1.5 h-11 rounded-md border-faixa/20 bg-white text-base text-faixa placeholder:text-faixa/40 focus-visible:ring-tatame";
+const ROTULO = "text-sm font-semibold text-faixa";
+const AJUDA = "mt-1.5 text-sm text-faixa/65";
+
+/**
+ * A faixa preta com a ponteira vermelha: cada etapa preenchida ganha um grau
+ * (uma fita branca na ponteira), como a faixa de quem treina.
+ */
+function Faixa({ graus }: { graus: number }) {
+  return (
+    <div
+      role="progressbar"
+      aria-label="Etapas da matrícula preenchidas"
+      aria-valuemin={0}
+      aria-valuemax={ETAPAS}
+      aria-valuenow={graus}
+      aria-valuetext={`${graus} de ${ETAPAS} etapas`}
+      className="flex h-4 w-full overflow-hidden rounded-[3px] bg-faixa"
+    >
+      <div className="flex-1" />
+      <div className="flex w-[34%] max-w-[9rem] items-stretch justify-evenly bg-ponteira px-1.5">
+        {Array.from({ length: ETAPAS }, (_, i) => (
+          <span
+            key={i}
+            data-grau={i < graus ? "cheio" : "vazio"}
+            className={cn(
+              "my-0.5 w-1.5 transition-colors duration-300 motion-reduce:transition-none",
+              i < graus ? "bg-white" : "bg-white/15"
+            )}
+          />
+        ))}
+      </div>
+      <div className="w-3" />
+    </div>
+  );
+}
+
+function Etapa({
+  numero,
+  titulo,
+  descricao,
+  children,
+}: {
+  numero: number;
+  titulo: string;
+  descricao?: string;
+  children: React.ReactNode;
+}) {
+  const id = `etapa-${numero}`;
+  return (
+    <section aria-labelledby={id} className="border-t border-faixa/15 pt-8">
+      <h2 id={id} className="flex items-baseline gap-3 text-xl font-bold text-faixa">
+        <span className="tabular-nums text-faixa/45">{numero}</span>
+        {titulo}
+      </h2>
+      {descricao && <p className="mt-1.5 text-base text-faixa/70">{descricao}</p>}
+      <div className="mt-6">{children}</div>
+    </section>
+  );
+}
+
+function TelaClara({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-[70vh] bg-algodao text-faixa">
+      <div className="mx-auto max-w-[640px] px-4 pb-16 pt-12">{children}</div>
+    </div>
+  );
+}
 
 interface MatriculaPageProps {
   slug: string;
@@ -39,9 +149,22 @@ interface MatriculaPageProps {
 export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
   const [academia, setAcademia] = useState<AcademiaPublica | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [falhaAoCarregar, setFalhaAoCarregar] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [erroMsg, setErroMsg] = useState<string | null>(null);
-  const [sucessoProtocolo, setSucessoProtocolo] = useState<string | null>(null);
+  // Erro de um campo específico, mostrado junto dele (com foco nele).
+  const [erroCampo, setErroCampo] = useState<{
+    campo: "telefone" | "responsavelTelefone";
+    mensagem: string;
+  } | null>(null);
+  const campoTelefone = useRef<HTMLInputElement>(null);
+  const campoResponsavelTelefone = useRef<HTMLInputElement>(null);
+  // O aviso geral fica no topo, longe do botão: recebe o foco quando aparece.
+  const avisoErro = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (erroMsg) avisoErro.current?.focus();
+  }, [erroMsg]);
+  const [enviada, setEnviada] = useState<{ nome: string; id: string | null } | null>(null);
 
   // Form states
   const [nome, setNome] = useState("");
@@ -66,27 +189,77 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
   const [aceiteTermo, setAceiteTermo] = useState<boolean>(false);
 
   const idade = calcularIdade(dataNascimento);
-  const isMenor = idade !== null && idade < 18;
+  // O banco decide a maioridade pela data da academia (hoje_academia), que
+  // pode estar num fuso diferente do navegador. Se ele recusar por menor sem
+  // responsável, a página passa a exigir o responsável mesmo que a conta
+  // local diga 18 anos, mas só para a data de nascimento que ele recusou:
+  // corrigir a data (mesmo com o envio ainda pendente) desfaz a exigência.
+  const [responsavelExigidoPara, setResponsavelExigidoPara] = useState<string | null>(null);
+  const isMenor =
+    (idade !== null && idade < 18) || (dataNascimento !== "" && responsavelExigidoPara === dataNascimento);
+
+  // Cada carga ganha um número; só a mais recente pode mexer na tela. Trocar
+  // de unidade com uma consulta pendente não deixa a resposta atrasada
+  // (sucesso ou falha) da unidade anterior sobrescrever a atual.
+  const cargaAtual = useRef(0);
 
   useEffect(() => {
     carregarDados();
+    // Ao trocar de unidade (o App remonta a página por unidade) ou sair da
+    // tela, invalida tudo o que estava pendente: nada de rolar a página nova
+    // nem mexer em estado com a resposta de uma consulta ou envio antigos.
+    return () => {
+      cargaAtual.current++;
+    };
   }, [slug]);
 
   const carregarDados = async () => {
+    const carga = ++cargaAtual.current;
     setLoading(true);
+    setSubmitting(false);
+    setFalhaAoCarregar(false);
     setErroMsg(null);
-    setSucessoProtocolo(null);
+    setEnviada(null);
+    // Turmas e plano são de uma unidade: não passam para a outra.
+    setTurmasSelecionadas([]);
+    setPlanoId("");
+    setResponsavelExigidoPara(null);
     try {
-      const data = await obterAcademiaPublica(slug);
+      const data = await buscarAcademiaPublica(slug);
+      if (carga !== cargaAtual.current) return;
       setAcademia(data);
       if (data && data.planos.length > 0) {
         setPlanoId(data.planos[0].id);
       }
-    } catch (err: any) {
-      setErroMsg("Erro ao carregar dados da academia.");
+    } catch {
+      if (carga !== cargaAtual.current) return;
+      setAcademia(null);
+      setFalhaAoCarregar(true);
     } finally {
-      setLoading(false);
+      if (carga === cargaAtual.current) setLoading(false);
     }
+  };
+
+  // Aparelho compartilhado (recepção, celular da família): a próxima
+  // matrícula não pode herdar nada da anterior, muito menos dados de saúde.
+  const limparFormulario = () => {
+    setNome("");
+    setCpf("");
+    setDataNascimento("");
+    setResponsavelExigidoPara(null);
+    setTelefone("");
+    setEmail("");
+    setResponsavelNome("");
+    setResponsavelCpf("");
+    setResponsavelTelefone("");
+    setResponsavelEmail("");
+    setContatoEmergencia("");
+    setObservacoesMedicas("");
+    setTurmasSelecionadas([]);
+    setPlanoId(academia?.planos[0]?.id ?? "");
+    setAceiteTermo(false);
+    setErroMsg(null);
+    setEnviada(null);
   };
 
   const toggleTurma = (id: string) => {
@@ -97,39 +270,64 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     }
   };
 
+  const recusarTelefone = (campo: "telefone" | "responsavelTelefone", mensagem: string) => {
+    setErroCampo({ campo, mensagem });
+    (campo === "telefone" ? campoTelefone : campoResponsavelTelefone).current?.focus();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErroMsg(null);
+    setErroCampo(null);
 
     // Validações no front
     if (!nome.trim()) {
-      setErroMsg("Por favor, preencha o nome completo.");
+      setErroMsg("Preencha o nome completo do aluno.");
       return;
     }
 
     if (!aceiteTermo) {
-      setErroMsg("É obrigatório concordar com o termo de responsabilidade para prosseguir.");
+      setErroMsg("Para enviar, marque que leu e concorda com o termo de adesão.");
       return;
     }
 
     if (isMenor) {
       if (!responsavelNome.trim() || !responsavelCpf.trim()) {
-        setErroMsg("Menores de idade precisam de responsável legal (nome e CPF obrigatórios).");
+        setErroMsg("Aluno com menos de 18 anos precisa do nome e do CPF do responsável legal.");
         return;
       }
     }
 
+    // A recepção confirma pelo WhatsApp: número incompleto não pode passar.
+    // O erro aparece junto do campo e o foco vai para ele (o botão fica no fim
+    // da página, longe do aviso do topo).
+    if (!telefoneCompleto(telefone)) {
+      recusarTelefone(
+        "telefone",
+        "Confira o WhatsApp: informe o DDD e o número (celular com 9 na frente, ou fixo), sem o código do país."
+      );
+      return;
+    }
+    if (isMenor && responsavelTelefone.trim() && !telefoneCompleto(responsavelTelefone)) {
+      recusarTelefone(
+        "responsavelTelefone",
+        "Confira o WhatsApp do responsável: informe o DDD e o número (celular com 9 na frente, ou fixo), sem o código do país."
+      );
+      return;
+    }
+
     setSubmitting(true);
 
+    // Telefones vão em E.164 (55 + DDD + número), como o banco guarda.
     const payload: MatriculaOnlinePayload = {
       nome: nome.trim(),
       cpf: cpf.trim() || undefined,
       data_nascimento: dataNascimento || undefined,
-      telefone: telefone.trim() || undefined,
+      telefone: telefoneE164(telefone) ?? undefined,
       email: email.trim() || undefined,
       responsavel_nome: isMenor ? responsavelNome.trim() : undefined,
       responsavel_cpf: isMenor ? responsavelCpf.trim() : undefined,
-      responsavel_telefone: isMenor ? responsavelTelefone.trim() : undefined,
+      responsavel_telefone: isMenor ? telefoneE164(responsavelTelefone) ?? "" : undefined,
       responsavel_email: isMenor ? responsavelEmail.trim() || undefined : undefined,
       contato_emergencia: contatoEmergencia.trim() || undefined,
       observacoes_medicas: observacoesMedicas.trim() || undefined,
@@ -138,499 +336,497 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
       turma_ids: turmasSelecionadas.length > 0 ? turmasSelecionadas : undefined,
     };
 
+    // A resposta pertence à unidade em que o envio foi feito: se a página
+    // trocou de unidade (nova carga) enquanto esperava, ela é descartada.
+    const carga = cargaAtual.current;
+    const nascimentoEnviado = dataNascimento;
     const res = await submeterMatriculaOnline(slug, payload);
+    if (carga !== cargaAtual.current) return;
     setSubmitting(false);
 
     if (res.sucesso) {
-      setSucessoProtocolo(res.matricula_id || "MAT-" + Math.floor(100000 + Math.random() * 900000));
+      // Só mostra o número que o banco devolveu: nunca um protocolo inventado.
+      setEnviada({ nome: nome.trim(), id: res.matricula_id || null });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
-      setErroMsg(res.mensagem || "Não foi possível concluir sua matrícula. Procure a recepção.");
+      if (res.codigo === "menor_sem_responsavel") {
+        setResponsavelExigidoPara(nascimentoEnviado);
+        setErroMsg("Na data da academia, o aluno ainda tem menos de 18 anos: preencha o nome e o CPF do responsável legal, logo abaixo da data de nascimento, e envie de novo.");
+      } else {
+        setErroMsg(res.mensagem || "Não foi possível enviar a matrícula. Tente de novo ou fale com a recepção.");
+      }
     }
   };
 
   if (loading) {
     return (
-      <div className="container mx-auto max-w-3xl px-4 py-16 flex flex-col items-center justify-center min-h-[60vh]">
-        <div className="w-12 h-12 rounded-full border-4 border-red-600/20 border-t-red-600 animate-spin mb-4" />
-        <p className="text-zinc-400 text-sm animate-pulse">Carregando formulário de matrícula...</p>
-      </div>
+      <TelaClara>
+        <p role="status" className="text-base text-faixa/70">
+          Carregando formulário de matrícula...
+        </p>
+      </TelaClara>
+    );
+  }
+
+  if (falhaAoCarregar) {
+    return (
+      <TelaClara>
+        <h1 className="text-3xl font-extrabold tracking-[-0.02em]">Não foi possível abrir a matrícula</h1>
+        <p className="mt-3 text-base text-faixa/75">
+          Confira a conexão e tente de novo. Se continuar, fale com a recepção da academia.
+        </p>
+        <Button
+          type="button"
+          onClick={carregarDados}
+          className="mt-8 h-11 rounded-md bg-faixa px-6 text-base font-semibold text-white hover:bg-faixa/90 focus-visible:ring-tatame focus-visible:ring-offset-algodao"
+        >
+          Tentar de novo
+        </Button>
+      </TelaClara>
     );
   }
 
   if (!academia || !academia.matricula_online_aberta) {
     return (
-      <div className="container mx-auto max-w-lg px-4 py-16">
-        <Card className="border-red-900/40 bg-zinc-950/90 text-center p-6">
-          <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mx-auto mb-4 text-amber-500">
-            <AlertTriangle className="w-8 h-8" />
-          </div>
-          <CardTitle className="text-xl mb-2 text-zinc-100">
-            Matrículas Online Indisponíveis
-          </CardTitle>
-          <CardDescription className="text-zinc-400 mb-6">
-            A unidade <strong className="text-zinc-200">{academia?.nome || slug}</strong> não está recebendo novas matrículas online no momento.
-          </CardDescription>
-          <p className="text-sm text-zinc-400 mb-6">
-            Para saber sobre vagas, horários e condições especiais, por favor entre em contato diretamente com a nossa recepção ou direção.
-          </p>
-          <Button
-            variant="outline"
-            className="w-full gap-2 border-zinc-700 hover:bg-zinc-800"
-            onClick={() => window.location.reload()}
-          >
-            Atualizar Página
-          </Button>
-        </Card>
-      </div>
+      <TelaClara>
+        <h1 className="text-3xl font-extrabold tracking-[-0.02em]">Matrículas online fechadas</h1>
+        <p className="mt-3 text-base text-faixa/75">
+          <strong className="font-semibold text-faixa">{academia?.nome || slug}</strong> não está recebendo
+          matrículas pelo site agora. Fale com a recepção da academia para saber de vagas e horários.
+        </p>
+      </TelaClara>
     );
   }
 
-  // Tela de Sucesso
-  if (sucessoProtocolo) {
+  if (enviada) {
     return (
-      <div className="container mx-auto max-w-xl px-4 py-12">
-        <Card className="border-emerald-800/50 bg-gradient-to-b from-zinc-900 to-zinc-950 overflow-hidden shadow-2xl">
-          <div className="h-2 bg-gradient-to-r from-emerald-500 to-teal-400" />
-          <CardContent className="pt-8 text-center">
-            <div className="w-20 h-20 rounded-full bg-emerald-500/15 border-2 border-emerald-500/40 flex items-center justify-center mx-auto mb-5 text-emerald-400 animate-bounce">
-              <CheckCircle2 className="w-10 h-10" />
-            </div>
+      <TelaClara>
+        <Faixa graus={ETAPAS} />
+        <h1 className="mt-10 text-[2.5rem] font-extrabold leading-[1.1] tracking-[-0.02em]">Matrícula enviada</h1>
+        <p className="mt-4 text-lg text-faixa/80">
+          A matrícula de <strong className="font-semibold text-faixa">{enviada.nome}</strong> em{" "}
+          <strong className="font-semibold text-faixa">{academia.nome}</strong> chegou à recepção. Ela fica
+          pendente até a recepção confirmar.
+        </p>
 
-            <Badge variant="success" className="mb-3 text-xs uppercase tracking-wider">
-              Solicitação Enviada com Sucesso
-            </Badge>
+        {enviada.id && (
+          <p className="mt-6 text-sm text-faixa/65">
+            Número da solicitação: <span className="break-all text-faixa">{enviada.id}</span>
+          </p>
+        )}
 
-            <h2 className="text-2xl font-extrabold text-white tracking-tight mb-2">
-              Bem-vindo ao Tatame!
-            </h2>
-            <p className="text-zinc-400 text-sm max-w-md mx-auto mb-6">
-              Sua pré-matrícula para <strong className="text-white">{nome}</strong> na unidade <strong className="text-white">{academia.nome}</strong> foi registrada.
-            </p>
+        <h2 className="mt-10 text-xl font-bold">O que acontece agora</h2>
+        <ol className="mt-3 list-decimal space-y-2 pl-5 text-base text-faixa/80">
+          <li>A recepção fala com você pelo WhatsApp informado para confirmar o plano e o início.</li>
+          <li>Na primeira aula, peça na recepção o acesso ao portal do aluno e ao check-in por QR.</li>
+        </ol>
 
-            <div className="p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 text-left mb-6 space-y-2.5">
-              <div className="flex justify-between items-center text-xs border-b border-zinc-800 pb-2">
-                <span className="text-zinc-400 font-mono">Protocolo:</span>
-                <span className="font-mono font-bold text-emerald-400">{sucessoProtocolo}</span>
-              </div>
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-zinc-400">Status:</span>
-                <Badge variant="outline" className="text-amber-300 border-amber-800/60 bg-amber-950/30">
-                  Aguardando Validação da Recepção
-                </Badge>
-              </div>
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-zinc-400">Data de Envio:</span>
-                <span className="text-zinc-300">{new Date().toLocaleDateString("pt-BR")}</span>
-              </div>
-            </div>
-
-            <div className="bg-zinc-950/60 rounded-xl p-4 border border-zinc-800/80 text-left text-xs text-zinc-300 space-y-2 mb-6">
-              <div className="flex items-center gap-2 font-semibold text-zinc-100">
-                <Sparkles className="w-4 h-4 text-red-500" />
-                Próximos Passos:
-              </div>
-              <p className="text-zinc-400 leading-relaxed">
-                1. Nossa equipe entrará em contato pelo WhatsApp informado para tirar dúvidas e efetivar seu plano.
-              </p>
-              <p className="text-zinc-400 leading-relaxed">
-                2. Na sua primeira aula, basta apresentar seu documento de identidade na recepção para receber o acesso ao Portal do Aluno e ao sistema de Check-in por QR Code.
-              </p>
-            </div>
-
-            <Button
-              className="w-full gap-2 font-bold"
-              size="lg"
-              onClick={() => {
-                setSucessoProtocolo(null);
-                setNome("");
-                setCpf("");
-                setTelefone("");
-                setEmail("");
-                setResponsavelNome("");
-                setResponsavelCpf("");
-                setResponsavelTelefone("");
-                setAceiteTermo(false);
-              }}
-            >
-              Fazer Outra Matrícula
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={limparFormulario}
+          className="mt-10 h-11 rounded-md border-faixa/25 bg-transparent px-6 text-base font-semibold text-faixa hover:bg-faixa/5 hover:text-faixa focus-visible:ring-tatame focus-visible:ring-offset-algodao"
+        >
+          Fazer outra matrícula
+        </Button>
+      </TelaClara>
     );
   }
+
+  // Progresso: uma etapa conta quando o que ela pede está preenchido. Saúde é
+  // opcional: conta quando há algo nela ou quando a pessoa já chegou ao termo.
+  const turmasOk = academia.turmas.length === 0 || turmasSelecionadas.length > 0;
+  const dadosOk =
+    nome.trim() !== "" &&
+    dataNascimento !== "" &&
+    telefone.trim() !== "" &&
+    (!isMenor || (responsavelNome.trim() !== "" && responsavelCpf.trim() !== ""));
+  const saudeOk = contatoEmergencia.trim() !== "" || observacoesMedicas.trim() !== "" || aceiteTermo;
+  const graus = [turmasOk, dadosOk, saudeOk, aceiteTermo].filter(Boolean).length;
+
+  const plano = academia.planos.find((p) => p.id === planoId);
+  const turmasEscolhidas = academia.turmas.filter((t) => turmasSelecionadas.includes(t.id));
 
   return (
-    <div className="container mx-auto max-w-3xl px-4 py-8">
-      {/* Top Banner da Academia */}
-      <div className="text-center mb-8">
-        <Badge variant="secondary" className="mb-2 uppercase tracking-widest text-[10px]">
-          Matrícula Online Oficial
-        </Badge>
-        <h1 className="text-3xl font-extrabold text-white tracking-tight sm:text-4xl">
-          {academia.nome}
-        </h1>
-        <p className="text-sm text-zinc-400 mt-2 max-w-lg mx-auto">
-          Preencha o formulário abaixo para garantir sua vaga e iniciar seus treinos.
-        </p>
+    <div className="bg-algodao text-faixa">
+      {/* A faixa acompanha a rolagem logo abaixo do cabeçalho do app. */}
+      <div className="sticky top-16 z-30 border-b border-faixa/10 bg-algodao/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-[640px] items-center gap-3 px-4 py-3">
+          <Faixa graus={graus} />
+          <span className="shrink-0 text-sm tabular-nums text-faixa/70" aria-hidden="true">
+            {graus} de {ETAPAS}
+          </span>
+        </div>
       </div>
 
-      {erroMsg && (
-        <Alert variant="destructive" className="mb-6 shadow-lg animate-in fade-in">
-          <AlertTriangle className="w-5 h-5 shrink-0" />
-          <div>
-            <AlertTitle>Não foi possível enviar</AlertTitle>
-            <AlertDescription>{erroMsg}</AlertDescription>
-          </div>
-        </Alert>
-      )}
+      <div className="mx-auto max-w-[640px] px-4 pb-20 pt-10">
+        <h1 className="text-[2.5rem] font-extrabold leading-[1.1] tracking-[-0.02em]">{academia.nome}</h1>
+        <p className="mt-3 text-lg text-faixa/75">
+          Matrícula em {ETAPAS} etapas. A recepção confirma pelo WhatsApp que você informar.
+        </p>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Bloco 1: Escolha do Treino & Turmas */}
-        <Card className="border-zinc-800 bg-zinc-950/70">
-          <CardHeader className="pb-4">
-            <div className="flex items-center gap-2 text-red-500">
-              <Award className="w-5 h-5" />
-              <CardTitle className="text-lg">1. Escolha suas Turmas e Horários</CardTitle>
-            </div>
-            <CardDescription>
-              Selecione as turmas que pretende frequentar
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
+        {erroMsg && (
+          <div
+            ref={avisoErro}
+            tabIndex={-1}
+            role="alert"
+            className="mt-8 border-l-4 border-ponteira bg-white px-4 py-3 text-base text-faixa focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tatame"
+          >
+            <p className="font-semibold">Não foi possível enviar</p>
+            <p className="mt-1 text-faixa/80">{erroMsg}</p>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-10">
+          {/* Durante o envio nada se edita: a resposta (aceite ou recusa) é
+              sempre sobre os dados que estão na tela. */}
+          <fieldset disabled={submitting} className="m-0 min-w-0 space-y-10 border-0 p-0">
+          <Etapa numero={1} titulo="Turmas e plano" descricao="Marque as turmas que pretende frequentar.">
             {academia.turmas.length === 0 ? (
-              <p className="text-xs text-zinc-500 italic">
-                Nenhuma turma aberta no catálogo online. A recepção definirá seus horários após o envio.
+              <p className="text-base text-faixa/70">
+                Ainda não há turmas abertas pelo site. A recepção combina os horários com você depois do envio.
               </p>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {academia.turmas.map((turma) => {
-                  const selecionada = turmasSelecionadas.includes(turma.id);
-                  return (
-                    <div
-                      key={turma.id}
-                      onClick={() => toggleTurma(turma.id)}
-                      className={`p-3.5 rounded-xl border transition-all cursor-pointer select-none flex flex-col justify-between ${
-                        selecionada
-                          ? "border-red-600 bg-red-950/20 shadow-md ring-1 ring-red-600/50"
-                          : "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700 hover:bg-zinc-900"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2 mb-2">
-                        <div>
-                          <p className="font-semibold text-sm text-white">{turma.nome}</p>
-                          <Badge variant="outline" className="text-[10px] mt-1 capitalize text-zinc-400">
-                            Público: {turma.publico}
-                          </Badge>
-                        </div>
+              <fieldset>
+                <legend className="sr-only">Turmas</legend>
+                <div className="space-y-3">
+                  {academia.turmas.map((turma) => {
+                    const selecionada = turmasSelecionadas.includes(turma.id);
+                    return (
+                      <label
+                        key={turma.id}
+                        className={cn(
+                          "flex cursor-pointer gap-3 rounded-md border bg-white p-4 transition-colors motion-reduce:transition-none",
+                          "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-tatame has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-algodao",
+                          selecionada ? "border-tatame bg-tatame/[0.06]" : "border-faixa/15 hover:border-faixa/35"
+                        )}
+                      >
                         <input
                           type="checkbox"
                           checked={selecionada}
-                          onChange={() => {}} // tratado no onClick do container
-                          className="h-4 w-4 rounded accent-red-600 cursor-pointer"
+                          onChange={() => toggleTurma(turma.id)}
+                          className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-tatame"
                         />
-                      </div>
-
-                      <div className="space-y-1 mt-2 pt-2 border-t border-zinc-800/80">
-                        {turma.horarios.map((h, idx) => (
-                          <div key={idx} className="flex items-center gap-1.5 text-xs text-zinc-400">
-                            <Clock className="w-3 h-3 text-red-400" />
-                            <span>
-                              {formatarDiaSemana(h.dia_semana)}: {h.inicio} às {h.fim}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Planos Disponíveis */}
-            {academia.planos.length > 0 && (
-              <div className="mt-5 pt-4 border-t border-zinc-800">
-                <Label className="mb-2">Plano de Preferência</Label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {academia.planos.map((plano) => {
-                    const ativo = planoId === plano.id;
-                    return (
-                      <div
-                        key={plano.id}
-                        onClick={() => setPlanoId(plano.id)}
-                        className={`p-3 rounded-xl border text-center cursor-pointer transition-all ${
-                          ativo
-                            ? "border-red-600 bg-red-950/30 ring-1 ring-red-600"
-                            : "border-zinc-800 bg-zinc-900/50 hover:bg-zinc-900"
-                        }`}
-                      >
-                        <p className="font-semibold text-xs text-zinc-200">{plano.nome}</p>
-                        <p className="text-base font-extrabold text-white mt-1">
-                          {formatarMoeda(plano.valor)}
-                        </p>
-                        <span className="text-[10px] text-zinc-400 capitalize">
-                          Cobrança {plano.periodicidade}
+                        <span className="min-w-0">
+                          <span className="block text-base font-semibold text-faixa">{turma.nome}</span>
+                          <span className="block text-sm capitalize text-faixa/60">{turma.publico}</span>
+                          <span className="mt-2 block space-y-0.5 text-sm text-faixa/80">
+                            {turma.horarios.map((h, idx) => (
+                              <span key={idx} className="block">
+                                {formatarDiaSemana(h.dia_semana)}, {h.inicio} às {h.fim}
+                              </span>
+                            ))}
+                          </span>
                         </span>
-                      </div>
+                      </label>
                     );
                   })}
                 </div>
-              </div>
+              </fieldset>
             )}
-          </CardContent>
-        </Card>
 
-        {/* Bloco 2: Dados Pessoais do Aluno */}
-        <Card className="border-zinc-800 bg-zinc-950/70">
-          <CardHeader className="pb-4">
-            <div className="flex items-center gap-2 text-red-500">
-              <User className="w-5 h-5" />
-              <CardTitle className="text-lg">2. Dados Pessoais do Aluno</CardTitle>
-            </div>
-            <CardDescription>
-              Informações cadastrais para identificação e histórico esportivo
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="md:col-span-2">
-                <Label htmlFor="nome" required>Nome Completo do Aluno</Label>
+            {academia.planos.length > 0 && (
+              <fieldset className="mt-8">
+                <legend className={ROTULO}>Plano de preferência</legend>
+                <div className="mt-3 space-y-3">
+                  {academia.planos.map((p) => {
+                    const ativo = planoId === p.id;
+                    return (
+                      <label
+                        key={p.id}
+                        className={cn(
+                          "flex cursor-pointer items-center gap-3 rounded-md border bg-white p-4 transition-colors motion-reduce:transition-none",
+                          "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-tatame has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-algodao",
+                          ativo ? "border-tatame bg-tatame/[0.06]" : "border-faixa/15 hover:border-faixa/35"
+                        )}
+                      >
+                        <input
+                          type="radio"
+                          name="plano"
+                          value={p.id}
+                          checked={ativo}
+                          onChange={() => setPlanoId(p.id)}
+                          className="h-5 w-5 shrink-0 cursor-pointer accent-tatame"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-base font-semibold text-faixa">{p.nome}</span>
+                          <span className="block text-sm capitalize text-faixa/60">Cobrança {p.periodicidade}</span>
+                        </span>
+                        <span className="shrink-0 text-lg font-bold tabular-nums text-faixa">
+                          {formatarMoeda(p.valor)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+          </Etapa>
+
+          <Etapa numero={2} titulo="Dados do aluno">
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <Label htmlFor="nome" required className={ROTULO}>Nome completo do aluno</Label>
                 <Input
                   id="nome"
-                  placeholder="Ex: Carlos Gracie Silva"
+                  autoComplete="name"
                   value={nome}
                   onChange={(e) => setNome(e.target.value)}
-                  className="mt-1"
+                  className={CAMPO}
                   required
                 />
               </div>
 
               <div>
-                <Label htmlFor="dataNascimento" required>Data de Nascimento</Label>
-                <div className="relative mt-1">
-                  <Input
-                    id="dataNascimento"
-                    type="date"
-                    value={dataNascimento}
-                    onChange={(e) => setDataNascimento(e.target.value)}
-                    required
-                  />
-                </div>
+                <Label htmlFor="dataNascimento" required className={ROTULO}>Data de nascimento</Label>
+                <Input
+                  id="dataNascimento"
+                  type="date"
+                  value={dataNascimento}
+                  onChange={(e) => {
+                    setDataNascimento(e.target.value);
+                    // O aviso de responsável era sobre a data recusada.
+                    if (responsavelExigidoPara !== null) setErroMsg(null);
+                  }}
+                  className={CAMPO}
+                  aria-describedby={idade !== null ? "idadeCalculada" : undefined}
+                  required
+                />
                 {idade !== null && (
-                  <p className="text-xs text-zinc-400 mt-1">
-                    Idade calculada: <strong className="text-white">{idade} anos</strong>
+                  <p id="idadeCalculada" className={AJUDA}>
+                    {idade} anos
                   </p>
                 )}
               </div>
 
               <div>
-                <Label htmlFor="cpf" required={!isMenor}>
-                  CPF do Aluno {isMenor && <span className="text-xs text-zinc-500">(opcional se menor)</span>}
+                <Label htmlFor="cpf" required={!isMenor} className={ROTULO}>
+                  CPF do aluno {isMenor && <span className="font-normal text-faixa/60">(opcional para menor)</span>}
                 </Label>
                 <Input
                   id="cpf"
+                  inputMode="numeric"
                   placeholder="000.000.000-00"
                   value={cpf}
                   onChange={(e) => setCpf(formatarCPF(e.target.value))}
                   maxLength={14}
-                  className="mt-1"
+                  className={CAMPO}
                 />
               </div>
 
               <div>
-                <Label htmlFor="telefone" required>Telefone / WhatsApp</Label>
-                <div className="relative mt-1">
-                  <Input
-                    id="telefone"
-                    placeholder="(00) 00000-0000"
-                    value={telefone}
-                    onChange={(e) => setTelefone(formatarTelefone(e.target.value))}
-                    maxLength={15}
-                    required
-                  />
-                </div>
+                <Label htmlFor="telefone" required className={ROTULO}>WhatsApp</Label>
+                <Input
+                  id="telefone"
+                  ref={campoTelefone}
+                  type="tel"
+                  autoComplete="tel-national"
+                  placeholder="(00) 00000-0000"
+                  value={telefone}
+                  onChange={(e) => {
+                    setTelefone(telefoneNacional(e.target.value));
+                    if (erroCampo?.campo === "telefone") setErroCampo(null);
+                  }}
+                  className={CAMPO}
+                  aria-invalid={erroCampo?.campo === "telefone" || undefined}
+                  aria-describedby={erroCampo?.campo === "telefone" ? "telefoneErro" : undefined}
+                  required
+                />
+                {erroCampo?.campo === "telefone" && (
+                  <p id="telefoneErro" className="mt-1.5 text-sm font-medium text-ponteira">
+                    {erroCampo.mensagem}
+                  </p>
+                )}
               </div>
 
               <div>
-                <Label htmlFor="email">E-mail para Acesso ao Portal</Label>
+                <Label htmlFor="email" className={ROTULO}>E-mail</Label>
                 <Input
                   id="email"
                   type="email"
-                  placeholder="aluno@email.com"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="mt-1"
+                  className={CAMPO}
+                  aria-describedby="emailAjuda"
                 />
+                <p id="emailAjuda" className={AJUDA}>É o seu login no portal do aluno.</p>
               </div>
             </div>
 
-            {/* Condicional para Menor de 18 Anos */}
             {isMenor && (
-              <div className="mt-4 p-4 rounded-xl border border-amber-800/60 bg-amber-950/20 space-y-4 animate-in fade-in">
-                <div className="flex items-center gap-2 text-amber-400">
-                  <ShieldCheck className="w-5 h-5 shrink-0" />
-                  <div>
-                    <p className="font-bold text-sm">Dados do Responsável Legal</p>
-                    <p className="text-xs text-amber-200/80">
-                      O aluno é menor de idade. O preenchimento do responsável é obrigatório.
-                    </p>
-                  </div>
-                </div>
+              <div className="mt-8 border-l-4 border-tatame pl-5">
+                <h3 className="text-lg font-bold text-faixa">Responsável legal</h3>
+                <p className="mt-1 text-base text-faixa/70">
+                  O aluno tem menos de 18 anos: nome e CPF do responsável são obrigatórios.
+                </p>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div className="md:col-span-3">
-                    <Label htmlFor="responsavelNome" required>Nome Completo do Responsável</Label>
+                <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="responsavelNome" required className={ROTULO}>Nome completo do responsável</Label>
                     <Input
                       id="responsavelNome"
-                      placeholder="Ex: Maria Aparecida Silva"
                       value={responsavelNome}
                       onChange={(e) => setResponsavelNome(e.target.value)}
-                      className="mt-1"
+                      className={CAMPO}
                       required
                     />
                   </div>
-                  <div className="md:col-span-2">
-                    <Label htmlFor="responsavelCpf" required>CPF do Responsável</Label>
+                  <div>
+                    <Label htmlFor="responsavelCpf" required className={ROTULO}>CPF do responsável</Label>
                     <Input
                       id="responsavelCpf"
+                      inputMode="numeric"
                       placeholder="000.000.000-00"
                       value={responsavelCpf}
                       onChange={(e) => setResponsavelCpf(formatarCPF(e.target.value))}
                       maxLength={14}
-                      className="mt-1"
+                      className={CAMPO}
                       required
                     />
                   </div>
                   <div>
-                    <Label htmlFor="responsavelTelefone">WhatsApp do Responsável</Label>
+                    <Label htmlFor="responsavelTelefone" className={ROTULO}>WhatsApp do responsável</Label>
                     <Input
                       id="responsavelTelefone"
+                      ref={campoResponsavelTelefone}
+                      type="tel"
                       placeholder="(00) 00000-0000"
                       value={responsavelTelefone}
-                      onChange={(e) => setResponsavelTelefone(formatarTelefone(e.target.value))}
-                      maxLength={15}
-                      className="mt-1"
+                      onChange={(e) => {
+                        setResponsavelTelefone(telefoneNacional(e.target.value));
+                        if (erroCampo?.campo === "responsavelTelefone") setErroCampo(null);
+                      }}
+                      className={CAMPO}
+                      aria-invalid={erroCampo?.campo === "responsavelTelefone" || undefined}
+                      aria-describedby={
+                        erroCampo?.campo === "responsavelTelefone" ? "responsavelTelefoneErro" : undefined
+                      }
                     />
+                    {erroCampo?.campo === "responsavelTelefone" && (
+                      <p id="responsavelTelefoneErro" className="mt-1.5 text-sm font-medium text-ponteira">
+                        {erroCampo.mensagem}
+                      </p>
+                    )}
                   </div>
-                  <div className="md:col-span-3">
-                    <Label htmlFor="responsavelEmail">E-mail do Responsável</Label>
+                  <div className="sm:col-span-2">
+                    <Label htmlFor="responsavelEmail" className={ROTULO}>E-mail do responsável</Label>
                     <Input
                       id="responsavelEmail"
                       type="email"
-                      placeholder="nome@exemplo.com"
                       value={responsavelEmail}
                       onChange={(e) => setResponsavelEmail(e.target.value)}
-                      className="mt-1"
+                      className={CAMPO}
                       aria-describedby="responsavelEmailAjuda"
                     />
-                    <p id="responsavelEmailAjuda" className="mt-1 text-xs text-zinc-500">
+                    <p id="responsavelEmailAjuda" className={AJUDA}>
                       Com ele, o responsável entra no portal do aluno para fazer o check-in.
                     </p>
                   </div>
                 </div>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </Etapa>
 
-        {/* Bloco 3: Saúde e Emergência */}
-        <Card className="border-zinc-800 bg-zinc-950/70">
-          <CardHeader className="pb-4">
-            <div className="flex items-center gap-2 text-red-500">
-              <HeartPulse className="w-5 h-5" />
-              <CardTitle className="text-lg">3. Saúde e Emergência</CardTitle>
-            </div>
-            <CardDescription>
-              Informações para segurança e primeiros socorros no tatame
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <Label htmlFor="contatoEmergencia">Contato de Emergência (Nome e Telefone)</Label>
-              <Input
-                id="contatoEmergencia"
-                placeholder="Ex: Tio Roberto - (11) 98888-7777"
-                value={contatoEmergencia}
-                onChange={(e) => setContatoEmergencia(e.target.value)}
-                className="mt-1"
-              />
-            </div>
+          <Etapa
+            numero={3}
+            titulo="Saúde e emergência"
+            descricao="Opcional. Ajuda a equipe a agir rápido se algo acontecer no tatame."
+          >
+            <div className="space-y-5">
+              <div>
+                <Label htmlFor="contatoEmergencia" className={ROTULO}>Contato de emergência</Label>
+                <Input
+                  id="contatoEmergencia"
+                  placeholder="Nome e telefone"
+                  value={contatoEmergencia}
+                  onChange={(e) => setContatoEmergencia(e.target.value)}
+                  className={CAMPO}
+                />
+              </div>
 
-            <div>
-              <Label htmlFor="observacoesMedicas">Observações Médicas ou Alergias</Label>
-              <textarea
-                id="observacoesMedicas"
-                rows={2}
-                placeholder="Ex: Asma leve, uso de bombinha se necessário. Nenhuma restrição osteoarticular."
-                value={observacoesMedicas}
-                onChange={(e) => setObservacoesMedicas(e.target.value)}
-                className="w-full mt-1 rounded-lg border border-zinc-800 bg-zinc-900/90 p-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 transition-colors"
-              />
+              <div>
+                <Label htmlFor="observacoesMedicas" className={ROTULO}>Observações médicas ou alergias</Label>
+                <textarea
+                  id="observacoesMedicas"
+                  rows={3}
+                  value={observacoesMedicas}
+                  onChange={(e) => setObservacoesMedicas(e.target.value)}
+                  className="mt-1.5 w-full rounded-md border border-faixa/20 bg-white px-3 py-2.5 text-base text-faixa placeholder:text-faixa/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tatame"
+                />
+              </div>
             </div>
-          </CardContent>
-        </Card>
+          </Etapa>
 
-        {/* Bloco 4: Termo de Adesão & Aceite */}
-        <Card className="border-zinc-800 bg-zinc-950/70">
-          <CardHeader className="pb-3">
-            <div className="flex items-center gap-2 text-red-500">
-              <ShieldCheck className="w-5 h-5" />
-              <CardTitle className="text-lg">4. Termo de Responsabilidade</CardTitle>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="h-32 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900/40 p-3 text-xs text-zinc-400 leading-relaxed space-y-2">
-              <p>
-                <strong>TERMO DE ADESÃO E RESPONSABILIDADE CIVIL E ESPORTIVA:</strong>
-              </p>
-              <p>
-                1. Declaro estar em plenas condições físicas e mentais para a prática de artes marciais e atividades esportivas de contato, não tendo conhecimento de contraindicação médica.
-              </p>
-              <p>
-                2. Comprometo-me a seguir as regras de conduta, respeito aos mestres, instrutores e colegas de treino, bem como o uso obrigatório de uniforme/kimono limpo e equipamentos de segurança.
-              </p>
-              <p>
-                3. Em caso de aluno menor de idade, o responsável legal assume integral responsabilidade civil pela autorização da prática esportiva na academia.
-              </p>
+          <Etapa numero={4} titulo="Termo de adesão">
+            <div
+              tabIndex={0}
+              aria-label="Texto do termo de adesão"
+              className="max-h-44 overflow-y-auto rounded-md border border-faixa/15 bg-white p-4 text-sm leading-relaxed text-faixa/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tatame"
+            >
+              <ol className="list-decimal space-y-2 pl-5">
+                <li>
+                  Declaro estar em plenas condições físicas e mentais para a prática de artes marciais e atividades
+                  esportivas de contato, não tendo conhecimento de contraindicação médica.
+                </li>
+                <li>
+                  Comprometo-me a seguir as regras de conduta, respeito aos mestres, instrutores e colegas de treino,
+                  bem como o uso obrigatório de uniforme/kimono limpo e equipamentos de segurança.
+                </li>
+                <li>
+                  Em caso de aluno menor de idade, o responsável legal assume integral responsabilidade civil pela
+                  autorização da prática esportiva na academia.
+                </li>
+              </ol>
             </div>
 
-            <label className="flex items-start gap-3 cursor-pointer select-none">
+            <label className="mt-5 flex cursor-pointer items-start gap-3">
               <input
                 type="checkbox"
                 checked={aceiteTermo}
                 onChange={(e) => setAceiteTermo(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded accent-red-600 cursor-pointer"
+                className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-tatame"
                 required
               />
-              <span className="text-xs text-zinc-300">
-                Li e concordo expressamente com o <strong>Termo de Adesão</strong> e autorizo o envio dos meus dados para pré-matrícula na academia.
+              <span className="text-base text-faixa">
+                Li e concordo com o termo de adesão e autorizo o envio dos meus dados para a matrícula na academia.
               </span>
             </label>
-          </CardContent>
+          </Etapa>
 
-          <CardFooter className="pt-2">
+          <section aria-labelledby="resumo" className="rounded-md border border-faixa/15 bg-white p-5">
+            <h2 id="resumo" className="text-base font-bold text-faixa">Resumo</h2>
+            <dl className="mt-3 space-y-2 text-base">
+              <div className="flex gap-3">
+                <dt className="w-16 shrink-0 text-faixa/60">Turmas</dt>
+                <dd className="min-w-0 text-faixa">
+                  {turmasEscolhidas.length > 0
+                    ? turmasEscolhidas.map((t) => t.nome).join(", ")
+                    : "A combinar com a recepção"}
+                </dd>
+              </div>
+              {plano && (
+                <div className="flex gap-3">
+                  <dt className="w-16 shrink-0 text-faixa/60">Plano</dt>
+                  <dd className="min-w-0 text-faixa">
+                    {plano.nome}, {formatarMoeda(plano.valor)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+
             <Button
               type="submit"
               size="lg"
               disabled={submitting}
-              className="w-full gap-2 text-base font-bold shadow-lg shadow-red-900/30"
+              className="mt-6 h-12 w-full rounded-md bg-ponteira text-base font-bold text-white hover:bg-ponteira/90 focus-visible:ring-tatame focus-visible:ring-offset-white active:scale-100"
             >
-              {submitting ? (
-                <>
-                  <div className="w-4 h-4 rounded-full border-2 border-white/20 border-t-white animate-spin" />
-                  Processando Pré-matrícula...
-                </>
-              ) : (
-                <>
-                  Enviar Solicitação de Matrícula
-                  <ArrowRight className="w-5 h-5" />
-                </>
-              )}
+              {submitting ? "Enviando..." : "Enviar matrícula"}
             </Button>
-          </CardFooter>
-        </Card>
-      </form>
+          </section>
+          </fieldset>
+        </form>
+      </div>
     </div>
   );
 };
