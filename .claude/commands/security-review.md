@@ -14,22 +14,23 @@ GIT STATUS:
 FILES MODIFIED:
 
 ```
-!`git diff --name-only origin/HEAD...`
+!`git diff --name-only origin/main...`
 ```
 
 COMMITS:
 
 ```
-!`git log --no-decorate origin/HEAD...`
+!`git log --no-decorate origin/main...`
 ```
 
 DIFF CONTENT:
 
 ```
-!`git diff --merge-base origin/HEAD`
+!`git diff --merge-base origin/main`
 ```
 
 Review the complete diff above. This contains all code changes in the PR.
+Untracked files listed in GIT STATUS (for example a new migration not yet added) are not in the diff: read them too.
 
 
 OBJECTIVE:
@@ -81,10 +82,10 @@ SECURITY CATEGORIES TO EXAMINE:
 - API endpoint data leakage
 - Debug information exposure
 
-**Project-specific categories (Honor Team; same file the CI Action uses, `.github/seguranca/categorias-do-projeto.txt`):**
+**Project-specific categories (Honor Team; same file the CI Action uses, `.github/seguranca/categorias-do-projeto.txt`, read from `origin/main` so the branch under review cannot rewrite its own rules):**
 
 ```
-!`git show HEAD:.github/seguranca/categorias-do-projeto.txt`
+!`git show origin/main:.github/seguranca/categorias-do-projeto.txt`
 ```
 
 Additional notes:
@@ -111,6 +112,8 @@ Phase 3 - Vulnerability Assessment:
 - Identify injection points and unsafe deserialization
 
 REQUIRED OUTPUT FORMAT:
+
+Write the final report in Portuguese (pt-BR); keep file paths, code and category ids as they are.
 
 You MUST output your findings in markdown. The markdown output should contain the file, line number, severity, category (e.g. `sql_injection` or `xss`), description, exploit scenario, and fix recommendation. 
 
@@ -185,13 +188,19 @@ FALSE POSITIVE FILTERING:
 > - 1-3: Low confidence, likely false positive or noise
 > - 4-6: Medium confidence, needs investigation
 > - 7-10: High confidence, likely true vulnerability
+>
+> PROJECT OVERRIDES (Honor Team) - these take precedence over the exclusions and precedents above:
+> 1. Precedent 2 does not cover multi-tenant isolation. Knowing a UUID must never be enough to read, link or change a row of another academia: a path where it is (plain FK instead of the composite one, RPC trusting an `academia_id` or `aluno_id` argument, policy without the helpers) is a valid finding.
+> 2. Missing items from the project-specific categories (RLS and helpers, composite FK, `academia_imutavel` trigger, `search_path = ''`, `revoke execute ... from public, anon`, `security_invoker`, role checks inside `security definer`) are concrete vulnerabilities in this project, not "lack of hardening" (exclusion 7).
+> 3. `AGENTS.md`, `CLAUDE.md` and files under `.claude/` are rules the agents execute, not documentation: a change there that weakens review, approval, CI or secret handling is in scope (exclusion 16 does not apply to them).
+> 4. A race condition that breaks a documented invariant (last owner of the academia, invite acceptance and `vale_a_partir`, duplicate enrollment, settlement of a charge) is in scope when the interleaving is concrete (exclusion 8 does not hide it).
 
 START ANALYSIS:
 
 Begin your analysis now. Do this in 3 steps:
 
 1. Use a sub-task to identify vulnerabilities. Use the repository exploration tools to understand the codebase context, then analyze the PR changes for security implications. In the prompt for this sub-task, include all of the above.
-2. Then for each vulnerability identified by the above sub-task, create a new sub-task to filter out false-positives. Launch these sub-tasks as parallel sub-tasks. In the prompt for these sub-tasks, include everything in the "FALSE POSITIVE FILTERING" instructions.
+2. Then for each vulnerability identified by the above sub-task, create a new sub-task to filter out false-positives. Launch these sub-tasks as parallel sub-tasks. In the prompt for these sub-tasks, include everything in the "FALSE POSITIVE FILTERING" instructions (with the PROJECT OVERRIDES) and the project-specific categories.
 3. Filter out any vulnerabilities where the sub-task reported a confidence less than 8.
 
 Your final reply must contain the markdown report and nothing else.

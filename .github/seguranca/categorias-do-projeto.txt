@@ -2,23 +2,28 @@
 - Every business table has `academia_id uuid not null`, RLS enabled and policies built on the helpers `tem_papel(academia_id, papeis[])` (read) and `pode_gerir(academia_id, papeis[])` (write). A new table or policy that skips them, uses `using (true)`, or lets a user of academia A read or change rows of academia B is a HIGH finding.
 - References between tables must be composite foreign keys `(academia_id, x_id) references x (academia_id, id)`. A plain FK on `x_id` lets a row of one academia point to a row of another academia by UUID.
 - The trigger `<tabela>_academia_imutavel` (function `bloqueia_troca_academia`) must exist on every business table: no row may move to another academia.
-- Front-end queries must filter by the selected `academia_id`, but the front-end is not a security boundary: report missing checks only in SQL, RLS, RPCs and Edge Functions.
+- One login can belong to several academias, and RLS lets it read all of them. A front-end query (`src/`) that drops the filter by the selected `academia_id` mixes data of different academias on screen: report it as MEDIUM. Missing permission checks in the front-end are not findings: the database is the boundary.
 
-**RPCs security definer (Postgres/Supabase):**
-- Every `security definer` function must have `set search_path = ''`, fully qualified names (`public.tabela`), `revoke execute ... from public, anon` and an explicit grant. A missing one is a finding.
+**RPCs security definer and grants (Postgres/Supabase):**
+- Every `security definer` function must have `set search_path = ''`, fully qualified names (`public.tabela`), `revoke execute ... from public, anon` and an explicit grant. Postgres grants EXECUTE to PUBLIC by default: a function without `revoke ... from public` is callable by `anon` and `authenticated` even with no explicit grant.
 - A `security definer` RPC must check the caller's role and academia itself (`tem_papel`, `pode_gerir`, `sou_o_aluno`), because it bypasses RLS. Trusting an `academia_id` or `aluno_id` argument without that check is privilege escalation.
-- RLS policies that call `auth.uid()` must use `(select auth.uid())`.
 - Views must be `with (security_invoker = true)`; a view without it bypasses RLS.
-- Functions named `*_interna` or `gateway_*` are for `service_role` only: a grant to `authenticated` or `anon` is a HIGH finding.
+- Functions named `*_interna` or `gateway_*` are for `service_role` only: any path that lets `anon` or `authenticated` execute them (explicit grant or missing `revoke ... from public`) is a HIGH finding.
+
+**Roles and team membership:**
+- Roles: dono, admin, professor, recepcao, aluno, totem. Only a dono creates, changes or cancels another dono (invite included); an admin cannot raise anyone, itself included, to dono. Professor has no access to finance. Totem only reads its own link and calls the QR check-in RPCs; `tem_papel` without a role list excludes it.
+- Joining the team only through the invite (`aceitar_convite`) or `criar_academia`. A path that lets `authenticated` insert into `membros_academia`, change the holder of a link, promote a student or totem link to the team, or leave an academia without an active owner (`hint = ultimo_dono`) is a HIGH finding.
+- Invite and login invariants: the invite and `vincular_meu_cadastro_aluno` require a confirmed e-mail; a link from an invite only counts for tokens issued after `vale_a_partir` and for the accepting session (`sessao_do_aceite`) or a later one, with the password proof from `concluir-senha`. Team e-mails are shown only for verified links (`membros_academia.verificado`). Soft delete of an Auth user (`deleted_at`) is forbidden. Breaking any of these is a finding.
+
+**Subscription and academia data:**
+- `plano`, `status` and `slug` of `academias` change only through `service_role` (SaaS billing). A path that lets `authenticated` (dono included) change them bypasses the subscription gate: HIGH.
+- Writes go through `pode_gerir`, which requires the SaaS subscription in good standing. A write path that skips it (except `anonimizar_aluno`, the documented LGPD exception) is a finding.
 
 **Supabase keys and Edge Functions:**
 - The `service_role` key must never reach the front-end (`src/`), a `VITE_*` variable, or the repository. Only Edge Functions in `supabase/functions/` may use it.
-- An Edge Function that uses `service_role` must authenticate the caller (JWT) and check role and academia before acting on their behalf.
+- An Edge Function called by users must validate the caller's JWT and check role and academia before acting with `service_role`.
+- A webhook Edge Function (payment gateway, WhatsApp) has no user JWT: it must verify the provider's signature or shared secret before trusting the payload, and process each event idempotently. A webhook without that check is HIGH.
 - Anonymous flows (`matricula_online`, public enrollment page) must not let a visitor read or change data of existing students.
-
-**Team membership, login and roles:**
-- Joining the team only through the invite (`aceitar_convite`) or `criar_academia`. A path that lets `authenticated` insert into `membros_academia`, change the holder of a link, promote a student or totem link to the team, or leave an academia without an active owner is a HIGH finding.
-- The academia subscription gate: writes go through `pode_gerir`, which requires the SaaS subscription in good standing. A write path that skips it (except `anonimizar_aluno`, the documented LGPD exception) is a finding.
 
 **Money (cobrancas):**
 - Charges are never deleted; manual settlement and cancellation only through the RPCs. A path that changes amount, status or payer of a charge outside them, or lets a role without finance permission do it, is a HIGH finding.

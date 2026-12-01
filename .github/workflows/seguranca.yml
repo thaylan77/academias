@@ -6,9 +6,7 @@ name: Segurança
 on:
   pull_request:
 
-permissions:
-  contents: read
-  pull-requests: write # comentários com os achados
+permissions: {}
 
 concurrency:
   group: seguranca-${{ github.event.pull_request.number }}
@@ -16,26 +14,46 @@ concurrency:
 
 jobs:
   revisao:
-    # A Action não é protegida contra prompt injection: roda só em PR aberto
-    # pelo dono do repositório a partir de branch do próprio repositório.
+    # A Action não é protegida contra prompt injection: roda só quando o PR
+    # foi aberto pelo dono do repositório, vem de branch do próprio
+    # repositório e o evento (abertura ou push) também foi do dono.
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == github.repository_owner
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write # comentários com os achados
     env:
       TEM_CHAVE: ${{ secrets.CLAUDE_API_KEY != '' }}
     steps:
       - name: Sem chave, sem revisão
         if: env.TEM_CHAVE != 'true'
-        run: echo "::notice::Segredo CLAUDE_API_KEY ausente; revisão de segurança pulada."
+        run: echo "::warning::Segredo CLAUDE_API_KEY ausente; a revisão de segurança NÃO rodou neste PR."
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         if: env.TEM_CHAVE == 'true'
         with:
+          # O diff vem da API do GitHub; o checkout é só o contexto do código.
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 2
           persist-credentials: false
+
+      - name: Categorias do main (o PR não reescreve as próprias regras)
+        if: env.TEM_CHAVE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          arq=.github/seguranca/categorias-do-projeto.txt
+          if gh api "repos/$REPO/contents/$arq?ref=$BASE_SHA" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/categorias.txt"; then
+            cp "$RUNNER_TEMP/categorias.txt" "$arq"
+          else
+            echo "::notice::$arq ainda não existe no main; usando a versão do PR."
+          fi
 
       - uses: anthropics/claude-code-security-review@0c6a49f1fa56a1d472575da86a94dbc1edb78eda # main em 2026-02-11
         if: env.TEM_CHAVE == 'true'
@@ -43,5 +61,6 @@ jobs:
           claude-api-key: ${{ secrets.CLAUDE_API_KEY }}
           claude-model: claude-opus-5-5
           comment-pr: true
+          # src/types só tem tipos: database.ts (gerado pelo CI) e app.ts.
           exclude-directories: node_modules,dist,src/types
           custom-security-scan-instructions: .github/seguranca/categorias-do-projeto.txt
