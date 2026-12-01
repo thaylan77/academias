@@ -5,11 +5,34 @@
 -- diferentes: a resposta segue o fuso de cada uma, não o do servidor.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(15);
 
 insert into public.academias (id, nome, slug, status, fuso, matricula_online_aberta) values
   ('fe980000-0000-4000-8000-00000000000a', 'Hoje Leste', 'hoje-leste', 'ativa', 'Pacific/Kiritimati', true),
   ('fe980000-0000-4000-8000-00000000000b', 'Hoje Oeste', 'hoje-oeste', 'ativa', 'Pacific/Pago_Pago', true);
+
+-- Fuso inválido gravado antes do gatilho (legado): o gatilho é desligado só
+-- para montar esse cenário.
+alter table public.academias disable trigger academias_fuso_valido;
+insert into public.academias (id, nome, slug, status, fuso, matricula_online_aberta) values
+  ('fe980000-0000-4000-8000-00000000000c', 'Hoje Legado', 'hoje-legado', 'ativa', 'Fuso/Inexistente', true);
+alter table public.academias enable trigger academias_fuso_valido;
+
+-- Gravações novas: fuso inválido é recusado; válido passa.
+select throws_like(
+  $$insert into public.academias (nome, slug, status, fuso) values ('Fuso Ruim', 'fuso-ruim', 'ativa', 'America/Nao_Existe')$$,
+  'Fuso horário inválido%',
+  'academia nova com fuso inválido é recusada'
+);
+select throws_like(
+  $$update public.academias set fuso = 'Hora/Errada' where slug = 'hoje-leste'$$,
+  'Fuso horário inválido%',
+  'trocar para fuso inválido é recusado'
+);
+select lives_ok(
+  $$update public.academias set fuso = 'Pacific/Kiritimati' where slug = 'hoje-leste'$$,
+  'trocar para fuso válido passa'
+);
 
 set local role anon;
 
@@ -57,6 +80,23 @@ select lives_ok(
         'nome', 'Fez 18 hoje no oeste', 'aceite_termo', true, 'data_nascimento', %L))$$,
     public.academia_publica('hoje-oeste') ->> 'data_limite_maioridade'),
   'no outro fuso, a data limite dele também entra sem responsável'
+);
+
+-- Fuso inválido legado não derruba a resposta: só os campos de data vêm null.
+select is(
+  public.academia_publica('hoje-legado') ->> 'nome',
+  'Hoje Legado',
+  'fuso inválido legado: o catálogo continua saindo'
+);
+select is(
+  public.academia_publica('hoje-legado') ->> 'hoje',
+  null,
+  'fuso inválido legado: hoje vem null'
+);
+select is(
+  public.academia_publica('hoje-legado') ->> 'data_limite_maioridade',
+  null,
+  'fuso inválido legado: data_limite_maioridade vem null'
 );
 
 -- O resto da resposta continua igual e a RPC segue aberta para anon.
