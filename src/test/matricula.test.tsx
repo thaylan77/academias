@@ -328,3 +328,62 @@ describe("Telefone da matrícula (telefoneNacional)", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("Telefone da matrícula: campo e envio", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("os campos de WhatsApp não têm limite nativo de caracteres (a colagem com +55 chega inteira)", async () => {
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const anoAtual = new Date().getFullYear();
+    expect(screen.getByLabelText(/^WhatsApp(?! do)/i)).not.toHaveAttribute("maxLength");
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
+    expect(await screen.findByLabelText(/WhatsApp do responsável/i)).not.toHaveAttribute("maxLength");
+  });
+
+  it("WhatsApp incompleto não é enviado", async () => {
+    const enviar = vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Ana Lima" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 30}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp/i), { target: { value: "119888877" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Confira o WhatsApp/);
+    expect(enviar).not.toHaveBeenCalled();
+  });
+
+  it("WhatsApp do responsável incompleto não é enviado; vazio pode", async () => {
+    const enviar = vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Pedro Souza" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
+    fireEvent.change(await screen.findByLabelText(/Nome completo do responsável/i), { target: { value: "Maria Souza" } });
+    fireEvent.change(screen.getByLabelText(/CPF do responsável/i), { target: { value: "11144477735" } });
+    fireEvent.change(screen.getByLabelText(/WhatsApp do responsável/i), { target: { value: "1196666" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/WhatsApp do responsável/);
+    expect(enviar).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/WhatsApp do responsável/i), { target: { value: "" } });
+    enviarFormulario();
+    await waitFor(() => expect(enviar).toHaveBeenCalledTimes(1));
+  });
+
+  it("telefoneCompleto: 10 ou 11 dígitos", async () => {
+    const { telefoneCompleto } = await import("../pages/matricula/matricula-page");
+    expect(telefoneCompleto("(11) 3333-4444")).toBe(true);
+    expect(telefoneCompleto("(55) 99999-8888")).toBe(true);
+    expect(telefoneCompleto("(11) 98888-77")).toBe(false);
+    expect(telefoneCompleto("")).toBe(false);
+  });
+});

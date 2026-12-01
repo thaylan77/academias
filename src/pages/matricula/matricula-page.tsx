@@ -37,6 +37,12 @@ export function telefoneNacional(novo: string, atual: string): string {
   return formatarTelefone(digitos);
 }
 
+/** DDD + número: 10 dígitos (fixo) ou 11 (celular). */
+export function telefoneCompleto(telefone: string): boolean {
+  const n = telefone.replace(/\D/g, "").length;
+  return n === 10 || n === 11;
+}
+
 const CAMPO =
   "mt-1.5 h-11 rounded-md border-faixa/20 bg-white text-base text-faixa placeholder:text-faixa/40 focus-visible:ring-tatame";
 const ROTULO = "text-sm font-semibold text-faixa";
@@ -228,6 +234,16 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
         setErroMsg("Aluno com menos de 18 anos precisa do nome e do CPF do responsável legal.");
         return;
       }
+    }
+
+    // A recepção confirma pelo WhatsApp: número incompleto não pode passar.
+    if (!telefoneCompleto(telefone)) {
+      setErroMsg("Confira o WhatsApp: informe o DDD e o número, com 10 ou 11 dígitos.");
+      return;
+    }
+    if (isMenor && responsavelTelefone.trim() && !telefoneCompleto(responsavelTelefone)) {
+      setErroMsg("Confira o WhatsApp do responsável: informe o DDD e o número, com 10 ou 11 dígitos.");
+      return;
     }
 
     setSubmitting(true);
@@ -521,7 +537,6 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                   placeholder="(00) 00000-0000"
                   value={telefone}
                   onChange={(e) => setTelefone(telefoneNacional(e.target.value, telefone))}
-                  maxLength={15}
                   className={CAMPO}
                   required
                 />
@@ -581,7 +596,6 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                       placeholder="(00) 00000-0000"
                       value={responsavelTelefone}
                       onChange={(e) => setResponsavelTelefone(telefoneNacional(e.target.value, responsavelTelefone))}
-                      maxLength={15}
                       className={CAMPO}
                     />
                   </div>
