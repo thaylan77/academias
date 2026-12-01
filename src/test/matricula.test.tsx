@@ -279,7 +279,7 @@ describe("Tela de Matrícula Online", () => {
       nome: "Ana Lima",
       cpf: undefined,
       data_nascimento: `${anoAtual - 30}-05-15`,
-      telefone: "(11) 98888-7777",
+      telefone: "5511988887777",
       email: undefined,
       responsavel_nome: undefined,
       responsavel_cpf: undefined,
@@ -330,7 +330,7 @@ describe("Telefone da matrícula (telefoneNacional)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
     enviarFormulario();
     await waitFor(() => expect(enviar).toHaveBeenCalled());
-    expect(enviar.mock.calls[0][1]).toMatchObject({ telefone: "(11) 98888-7777" });
+    expect(enviar.mock.calls[0][1]).toMatchObject({ telefone: "5511988887777" });
     vi.restoreAllMocks();
   });
 });
@@ -360,7 +360,7 @@ describe("Telefone da matrícula: campo e envio", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
     enviarFormulario();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Confira o WhatsApp/);
+    expect(await screen.findByText(/Confira o WhatsApp:/)).toBeInTheDocument();
     expect(enviar).not.toHaveBeenCalled();
   });
 
@@ -377,7 +377,7 @@ describe("Telefone da matrícula: campo e envio", () => {
     fireEvent.change(screen.getByLabelText(/WhatsApp do responsável/i), { target: { value: "1196666" } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
     enviarFormulario();
-    expect(await screen.findByRole("alert")).toHaveTextContent(/WhatsApp do responsável/);
+    expect(await screen.findByText(/Confira o WhatsApp do responsável/)).toBeInTheDocument();
     expect(enviar).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText(/WhatsApp do responsável/i), { target: { value: "" } });
@@ -417,7 +417,70 @@ describe("Telefone da matrícula: número longo demais", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
     enviarFormulario();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(mensagem);
+    expect(await screen.findByText(mensagem)).toBeInTheDocument();
     expect(enviar).not.toHaveBeenCalled();
+  });
+});
+
+describe("Telefone da matrícula: E.164 e erro junto do campo", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("os dois telefones vão em E.164 (55 + DDD + número), inclusive com DDD 55", async () => {
+    const enviar = vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Pedro Souza" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "55999998888" } });
+    fireEvent.change(await screen.findByLabelText(/Nome completo do responsável/i), { target: { value: "Maria Souza" } });
+    fireEvent.change(screen.getByLabelText(/CPF do responsável/i), { target: { value: "11144477735" } });
+    fireEvent.change(screen.getByLabelText(/WhatsApp do responsável/i), { target: { value: "+55 11 3333-4444" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+
+    await waitFor(() => expect(enviar).toHaveBeenCalled());
+    expect(enviar.mock.calls[0][1]).toMatchObject({
+      telefone: "5555999998888",
+      responsavel_telefone: "551133334444",
+    });
+  });
+
+  it.each([
+    ["aluno", /^WhatsApp(?! do)/i, "telefoneErro"],
+    ["responsável", /WhatsApp do responsável/i, "responsavelTelefoneErro"],
+  ])("WhatsApp do %s recusado: o erro fica junto do campo e o foco vai para ele", async (_quem, campo, idErro) => {
+    vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Pedro Souza" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
+    fireEvent.change(await screen.findByLabelText(/Nome completo do responsável/i), { target: { value: "Maria Souza" } });
+    fireEvent.change(screen.getByLabelText(/CPF do responsável/i), { target: { value: "11144477735" } });
+    fireEvent.change(screen.getByLabelText(campo), { target: { value: "5511988887777" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+
+    const input = screen.getByLabelText(campo);
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAttribute("aria-describedby", idErro);
+    expect(document.getElementById(idErro)).toHaveTextContent(/sem o código do país/);
+
+    // Corrigir o campo tira o erro.
+    fireEvent.change(input, { target: { value: "11988887777" } });
+    expect(document.getElementById(idErro)).toBeNull();
+  });
+
+  it("aviso geral (sem campo) recebe o foco", async () => {
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Ana" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Enviar matrícula" }).closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveFocus();
   });
 });

@@ -49,6 +49,15 @@ export function telefoneCompleto(telefone: string): boolean {
   return n === 10 || n === 11;
 }
 
+/**
+ * Telefone completo em E.164 (55 + DDD + número), como o banco guarda; null
+ * se não estiver completo. Mesmo formato de `telefoneE164` em lib/alunos,
+ * repetido aqui para a página pública não carregar o código do painel.
+ */
+export function telefoneE164(telefone: string): string | null {
+  return telefoneCompleto(telefone) ? `55${telefone.replace(/\D/g, "")}` : null;
+}
+
 const CAMPO =
   "mt-1.5 h-11 rounded-md border-faixa/20 bg-white text-base text-faixa placeholder:text-faixa/40 focus-visible:ring-tatame";
 const ROTULO = "text-sm font-semibold text-faixa";
@@ -129,6 +138,18 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
   const [falhaAoCarregar, setFalhaAoCarregar] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [erroMsg, setErroMsg] = useState<string | null>(null);
+  // Erro de um campo específico, mostrado junto dele (com foco nele).
+  const [erroCampo, setErroCampo] = useState<{
+    campo: "telefone" | "responsavelTelefone";
+    mensagem: string;
+  } | null>(null);
+  const campoTelefone = useRef<HTMLInputElement>(null);
+  const campoResponsavelTelefone = useRef<HTMLInputElement>(null);
+  // O aviso geral fica no topo, longe do botão: recebe o foco quando aparece.
+  const avisoErro = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (erroMsg) avisoErro.current?.focus();
+  }, [erroMsg]);
   const [enviada, setEnviada] = useState<{ nome: string; id: string | null } | null>(null);
 
   // Form states
@@ -226,9 +247,15 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     }
   };
 
+  const recusarTelefone = (campo: "telefone" | "responsavelTelefone", mensagem: string) => {
+    setErroCampo({ campo, mensagem });
+    (campo === "telefone" ? campoTelefone : campoResponsavelTelefone).current?.focus();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErroMsg(null);
+    setErroCampo(null);
 
     // Validações no front
     if (!nome.trim()) {
@@ -249,26 +276,35 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     }
 
     // A recepção confirma pelo WhatsApp: número incompleto não pode passar.
+    // O erro aparece junto do campo e o foco vai para ele (o botão fica no fim
+    // da página, longe do aviso do topo).
     if (!telefoneCompleto(telefone)) {
-      setErroMsg("Confira o WhatsApp: informe só o DDD e o número (10 ou 11 dígitos), sem o código do país.");
+      recusarTelefone(
+        "telefone",
+        "Confira o WhatsApp: informe só o DDD e o número (10 ou 11 dígitos), sem o código do país."
+      );
       return;
     }
     if (isMenor && responsavelTelefone.trim() && !telefoneCompleto(responsavelTelefone)) {
-      setErroMsg("Confira o WhatsApp do responsável: informe só o DDD e o número (10 ou 11 dígitos), sem o código do país.");
+      recusarTelefone(
+        "responsavelTelefone",
+        "Confira o WhatsApp do responsável: informe só o DDD e o número (10 ou 11 dígitos), sem o código do país."
+      );
       return;
     }
 
     setSubmitting(true);
 
+    // Telefones vão em E.164 (55 + DDD + número), como o banco guarda.
     const payload: MatriculaOnlinePayload = {
       nome: nome.trim(),
       cpf: cpf.trim() || undefined,
       data_nascimento: dataNascimento || undefined,
-      telefone: telefone.trim() || undefined,
+      telefone: telefoneE164(telefone) ?? undefined,
       email: email.trim() || undefined,
       responsavel_nome: isMenor ? responsavelNome.trim() : undefined,
       responsavel_cpf: isMenor ? responsavelCpf.trim() : undefined,
-      responsavel_telefone: isMenor ? responsavelTelefone.trim() : undefined,
+      responsavel_telefone: isMenor ? telefoneE164(responsavelTelefone) ?? "" : undefined,
       responsavel_email: isMenor ? responsavelEmail.trim() || undefined : undefined,
       contato_emergencia: contatoEmergencia.trim() || undefined,
       observacoes_medicas: observacoesMedicas.trim() || undefined,
@@ -402,8 +438,10 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
 
         {erroMsg && (
           <div
+            ref={avisoErro}
+            tabIndex={-1}
             role="alert"
-            className="mt-8 border-l-4 border-ponteira bg-white px-4 py-3 text-base text-faixa"
+            className="mt-8 border-l-4 border-ponteira bg-white px-4 py-3 text-base text-faixa focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tatame"
           >
             <p className="font-semibold">Não foi possível enviar</p>
             <p className="mt-1 text-faixa/80">{erroMsg}</p>
@@ -544,14 +582,25 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                 <Label htmlFor="telefone" required className={ROTULO}>WhatsApp</Label>
                 <Input
                   id="telefone"
+                  ref={campoTelefone}
                   type="tel"
                   autoComplete="tel-national"
                   placeholder="(00) 00000-0000"
                   value={telefone}
-                  onChange={(e) => setTelefone(telefoneNacional(e.target.value))}
+                  onChange={(e) => {
+                    setTelefone(telefoneNacional(e.target.value));
+                    if (erroCampo?.campo === "telefone") setErroCampo(null);
+                  }}
                   className={CAMPO}
+                  aria-invalid={erroCampo?.campo === "telefone" || undefined}
+                  aria-describedby={erroCampo?.campo === "telefone" ? "telefoneErro" : undefined}
                   required
                 />
+                {erroCampo?.campo === "telefone" && (
+                  <p id="telefoneErro" className="mt-1.5 text-sm font-medium text-ponteira">
+                    {erroCampo.mensagem}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -604,12 +653,25 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                     <Label htmlFor="responsavelTelefone" className={ROTULO}>WhatsApp do responsável</Label>
                     <Input
                       id="responsavelTelefone"
+                      ref={campoResponsavelTelefone}
                       type="tel"
                       placeholder="(00) 00000-0000"
                       value={responsavelTelefone}
-                      onChange={(e) => setResponsavelTelefone(telefoneNacional(e.target.value))}
+                      onChange={(e) => {
+                        setResponsavelTelefone(telefoneNacional(e.target.value));
+                        if (erroCampo?.campo === "responsavelTelefone") setErroCampo(null);
+                      }}
                       className={CAMPO}
+                      aria-invalid={erroCampo?.campo === "responsavelTelefone" || undefined}
+                      aria-describedby={
+                        erroCampo?.campo === "responsavelTelefone" ? "responsavelTelefoneErro" : undefined
+                      }
                     />
+                    {erroCampo?.campo === "responsavelTelefone" && (
+                      <p id="responsavelTelefoneErro" className="mt-1.5 text-sm font-medium text-ponteira">
+                        {erroCampo.mensagem}
+                      </p>
+                    )}
                   </div>
                   <div className="sm:col-span-2">
                     <Label htmlFor="responsavelEmail" className={ROTULO}>E-mail do responsável</Label>
