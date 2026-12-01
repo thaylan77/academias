@@ -21,6 +21,22 @@ import { Label } from "../../components/ui/label";
 
 const ETAPAS = 4;
 
+/**
+ * Telefone digitado, colado ou preenchido pelo navegador. O preenchimento
+ * automático e a colagem podem trazer o código do país (+55 11 98888-7777),
+ * que a máscara nacional cortaria. Só tira o 55 quando o valor vem com "+"
+ * ou chega de uma vez num campo vazio com 12 ou 13 dígitos: digitando, 55 é
+ * um DDD válido (RS) e fica.
+ */
+export function telefoneNacional(novo: string, atual: string): string {
+  let digitos = novo.replace(/\D/g, "");
+  const comCodigoDoPais =
+    novo.trim().startsWith("+55") ||
+    (atual === "" && digitos.startsWith("55") && (digitos.length === 12 || digitos.length === 13));
+  if (comCodigoDoPais) digitos = digitos.slice(2);
+  return formatarTelefone(digitos);
+}
+
 const CAMPO =
   "mt-1.5 h-11 rounded-md border-faixa/20 bg-white text-base text-faixa placeholder:text-faixa/40 focus-visible:ring-tatame";
 const ROTULO = "text-sm font-semibold text-faixa";
@@ -140,6 +156,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
   const carregarDados = async () => {
     const carga = ++cargaAtual.current;
     setLoading(true);
+    setSubmitting(false);
     setFalhaAoCarregar(false);
     setErroMsg(null);
     setEnviada(null);
@@ -232,7 +249,11 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
       turma_ids: turmasSelecionadas.length > 0 ? turmasSelecionadas : undefined,
     };
 
+    // A resposta pertence à unidade em que o envio foi feito: se a página
+    // trocou de unidade (nova carga) enquanto esperava, ela é descartada.
+    const carga = cargaAtual.current;
     const res = await submeterMatriculaOnline(slug, payload);
+    if (carga !== cargaAtual.current) return;
     setSubmitting(false);
 
     if (res.sucesso) {
@@ -496,10 +517,10 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                 <Input
                   id="telefone"
                   type="tel"
-                  autoComplete="tel"
+                  autoComplete="tel-national"
                   placeholder="(00) 00000-0000"
                   value={telefone}
-                  onChange={(e) => setTelefone(formatarTelefone(e.target.value))}
+                  onChange={(e) => setTelefone(telefoneNacional(e.target.value, telefone))}
                   maxLength={15}
                   className={CAMPO}
                   required
@@ -559,7 +580,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                       type="tel"
                       placeholder="(00) 00000-0000"
                       value={responsavelTelefone}
-                      onChange={(e) => setResponsavelTelefone(formatarTelefone(e.target.value))}
+                      onChange={(e) => setResponsavelTelefone(telefoneNacional(e.target.value, responsavelTelefone))}
                       maxLength={15}
                       className={CAMPO}
                     />

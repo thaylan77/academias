@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { ACADEMIA_DEMO_A } from "../lib/mock-data";
 
 // Aqui o Supabase está "configurado": o helper real (buscarAcademiaPublica)
@@ -23,11 +23,13 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 
 import { MatriculaPage } from "../pages/matricula/matricula-page";
-import { obterAcademiaPublica } from "../lib/supabase";
+import * as supabaseLib from "../lib/supabase";
+const { obterAcademiaPublica } = supabaseLib;
 
 describe("Matrícula: carregamento com o Supabase configurado", () => {
   afterEach(() => {
     rpc.mockReset();
+    vi.restoreAllMocks();
   });
 
   it("erro da RPC mostra 'Tentar de novo' (não 'matrículas fechadas') e se recupera", async () => {
@@ -112,6 +114,39 @@ describe("Matrícula: carregamento com o Supabase configurado", () => {
     expect(screen.getByRole("checkbox", { name: /Muay Thai Fundamental/i })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: /Plano Mensal Livre/i })).toBeChecked();
     expect(screen.getByRole("region", { name: "Resumo" })).toHaveTextContent("A combinar com a recepção");
+  });
+
+  it.each([
+    ["sucesso", { sucesso: true, matricula_id: "id-da-unidade-a" }],
+    ["recusa", { sucesso: false, mensagem: "Recusada na unidade A." }],
+  ])("troca de unidade: %s atrasado do envio feito em outra unidade é descartado", async (_caso, resposta) => {
+    let responderEnvio: (r: unknown) => void = () => {};
+    const enviar = vi
+      .spyOn(supabaseLib, "submeterMatriculaOnline")
+      .mockImplementation(() => new Promise((r) => (responderEnvio = r)) as never);
+    rpc
+      .mockResolvedValueOnce({ data: ACADEMIA_DEMO_A, error: null })
+      .mockResolvedValueOnce({ data: { ...ACADEMIA_DEMO_A, nome: "Unidade B" }, error: null });
+
+    const { rerender } = render(<MatriculaPage slug="unidade-a" />);
+    await screen.findByText(ACADEMIA_DEMO_A.nome);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Ana Lima" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 30}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp/i), { target: { value: "11988887777" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar matrícula" }));
+    await waitFor(() => expect(enviar).toHaveBeenCalledTimes(1));
+
+    rerender(<MatriculaPage slug="unidade-b" />);
+    await screen.findByText("Unidade B");
+    responderEnvio(resposta);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(screen.queryByRole("heading", { name: "Matrícula enviada" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Unidade B")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enviar matrícula" })).toBeEnabled();
   });
 
   it("obterAcademiaPublica (usada pelo totem) mantém o contrato: falha vira o fallback, sem lançar", async () => {

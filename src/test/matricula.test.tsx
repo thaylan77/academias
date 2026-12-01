@@ -293,3 +293,38 @@ describe("Tela de Matrícula Online", () => {
     });
   });
 });
+
+describe("Telefone da matrícula (telefoneNacional)", () => {
+  it("número nacional, com +55 e colado com 55 dão o mesmo telefone", async () => {
+    const { telefoneNacional } = await import("../pages/matricula/matricula-page");
+    expect(telefoneNacional("11988887777", "")).toBe("(11) 98888-7777");
+    expect(telefoneNacional("+55 11 98888-7777", "")).toBe("(11) 98888-7777");
+    expect(telefoneNacional("+55 (11) 98888-7777", "(11) 9")).toBe("(11) 98888-7777");
+    expect(telefoneNacional("5511988887777", "")).toBe("(11) 98888-7777");
+    expect(telefoneNacional("551133334444", "")).toBe("(11) 3333-4444");
+  });
+
+  it("digitando, 55 é DDD (RS) e fica", async () => {
+    const { telefoneNacional } = await import("../pages/matricula/matricula-page");
+    expect(telefoneNacional("5", "")).toBe("(5");
+    expect(telefoneNacional("(55", "(5")).toBe("(55");
+    expect(telefoneNacional("(55) 99999-88887", "(55) 99999-8888")).toBe("(55) 99999-8888");
+    expect(telefoneNacional("55999998888", "")).toBe("(55) 99999-8888");
+  });
+
+  it("o WhatsApp preenchido com +55 chega inteiro na matrícula", async () => {
+    const enviar = vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Ana Lima" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 30}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp/i), { target: { value: "+55 11 98888-7777" } });
+    expect(screen.getByLabelText(/^WhatsApp/i)).toHaveValue("(11) 98888-7777");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+    await waitFor(() => expect(enviar).toHaveBeenCalled());
+    expect(enviar.mock.calls[0][1]).toMatchObject({ telefone: "(11) 98888-7777" });
+    vi.restoreAllMocks();
+  });
+});
