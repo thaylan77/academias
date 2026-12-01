@@ -191,6 +191,13 @@ exigido e **não decide nada**.
   é pulada. O sha sozinho não basta: outro PR pode ter o mesmo head, e a
   Action publica os achados pelo número do PR.
 
+  **PR de fork** (`gh pr view <n> --json isCrossRepository` dá `true`): o
+  workflow nunca analisa PR de fork (o job exige branch do próprio
+  repositório), e o GitHub pode não associar a execução ao PR. Não procure
+  a execução: registre no PR "PR de fork: a Action Segurança não roda" e
+  siga, mantendo a triagem de qualquer comentário que a Action tenha
+  publicado. Os casos abaixo valem para PR de branch do próprio repositório.
+
   ```bash
   # execuções do head atual vindas da branch do PR
   gh run list --workflow "Segurança" --event pull_request \
@@ -317,6 +324,8 @@ Mescle (squash) só se **todos** valerem, conferidos pela API nesta ordem:
    Action publicou no PR**, de qualquer execução, está na triagem. Nenhuma
    execução que confirme o PR e o sha, consulta falhando, alguma ainda em
    andamento (caso 1) ou comentário da Action sem triagem impede o merge.
+   PR de fork (`isCrossRepository`) não procura execução: basta o registro
+   "PR de fork: a Action Segurança não roda" e a triagem dos comentários.
 
 Se qualquer item falhar, não mescle e avise.
 
