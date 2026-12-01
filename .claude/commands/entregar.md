@@ -188,11 +188,15 @@ exigido e **não decide nada**.
   execução do head atual:
 
   ```bash
-  gh run view <id> --json headSha,jobs \
-    --jq '.headSha, (.jobs[].steps[] | select(.name | startswith("Run anthropics/claude-code-security-review")) | .conclusion)'
+  gh run view <id> --json status,headSha,jobs \
+    --jq '.status, .headSha, (.jobs[].steps[] | select(.name | startswith("Run anthropics/claude-code-security-review")) | .conclusion)'
   ```
 
-  Só conta como análise feita a etapa com `success` nesse head. `skipped`,
+  Se a execução do head atual ainda não terminou (`status` diferente de
+  `completed`: na fila ou rodando), espere (`gh run watch <id>`) e confira
+  de novo: **não mescle com a análise em andamento**, porque ela pode
+  publicar achados depois da conferência. Com a execução terminada, só conta
+  como análise feita a etapa com `success` nesse head. `skipped`,
   `failure`, `cancelled`, etapa ausente, job pulado (PR de outro autor) ou
   nenhuma execução no head: diga no PR que a análise não rodou e por quê
   (segredo ausente, branch andou durante a análise, PR de outro autor,
@@ -279,9 +283,11 @@ Mescle (squash) só se **todos** valerem, conferidos pela API nesta ordem:
    não estiver);
 6. se o PR enfraquece uma trava, o dono do projeto deu o ok explícito na
    sessão;
-7. a etapa `Run anthropics/claude-code-security-review` da execução do
-   `Segurança` no head atual foi conferida (5.3.1), e não só o resultado do
-   workflow: com `success`, os comentários dela estão na triagem; com
+7. a execução do `Segurança` no head atual **terminou** (`completed`; se
+   estiver na fila ou rodando, espere e confira de novo) e a etapa
+   `Run anthropics/claude-code-security-review` dela foi conferida (5.3.1),
+   e não só o resultado do workflow: com `success`, os comentários dela
+   estão na triagem; com
    qualquer outra situação, o PR registra que a análise não rodou e por quê.
    O resultado dela não bloqueia o merge; a falta da conferência, sim.
 
