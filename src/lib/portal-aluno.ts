@@ -35,6 +35,14 @@ export interface MinhaGraduacao {
   } | null;
 }
 
+export interface MinhaPresenca {
+  id: string;
+  data: string; // AAAA-MM-DD, dia da academia
+  checkin_em: string; // instante, só para a página seguinte começar depois desta
+  turma: string;
+  origem: "qrcode" | "recepcao" | "professor";
+}
+
 /** Cadastros ligados ao login da sessão, em ordem de nome. Sem sessão, lista vazia. */
 export async function meusAlunos(): Promise<MeuAluno[]> {
   if (!supabase) return [];
@@ -107,4 +115,53 @@ export async function minhaGraduacao(aluno: Pick<MeuAluno, "id" | "academia_id">
       };
     })
     .sort((a, b) => a.modalidade.localeCompare(b.modalidade, "pt-BR"));
+}
+
+export const PRESENCAS_POR_PAGINA = 30;
+
+/**
+ * Presenças do aluno, da mais recente para a mais antiga (data, check-in e
+ * id). Com `depoisDe`, a página começa logo depois dessa presença: por cursor,
+ * e não por posição, para que presença apagada ou registrada entre uma página
+ * e outra não faça pular nem repetir linhas. `temMais` diz se há outra página.
+ */
+export async function minhasPresencas(
+  aluno: Pick<MeuAluno, "id" | "academia_id">,
+  depoisDe?: Pick<MinhaPresenca, "id" | "data" | "checkin_em">
+): Promise<{ itens: MinhaPresenca[]; temMais: boolean }> {
+  if (!supabase) return { itens: [], temMais: false };
+  let consulta = supabase
+    .from("presencas")
+    // Nome da turma pela FK composta (academia_id, turma_id), na mesma
+    // consulta: uma leitura à parte do catálogo pode vir cortada pelo limite
+    // de linhas da API e deixar presença sem o nome.
+    .select("id, data, checkin_em, origem, turmas!presencas_academia_id_turma_id_fkey(nome)")
+    .eq("academia_id", aluno.academia_id)
+    .eq("aluno_id", aluno.id);
+  if (depoisDe) {
+    // Aspas: o instante tem ":" e ".", que a sintaxe do filtro reserva.
+    const { data: d, checkin_em: c, id } = depoisDe;
+    consulta = consulta.or(
+      `data.lt.${d},and(data.eq.${d},checkin_em.lt."${c}"),and(data.eq.${d},checkin_em.eq."${c}",id.lt.${id})`
+    );
+  }
+  const presencas = await consulta
+    .order("data", { ascending: false })
+    .order("checkin_em", { ascending: false })
+    .order("id", { ascending: false })
+    // Uma linha a mais só para saber se há outra página.
+    .limit(PRESENCAS_POR_PAGINA + 1);
+  if (presencas.error) throw presencas.error;
+
+  const linhas = presencas.data ?? [];
+  return {
+    itens: linhas.slice(0, PRESENCAS_POR_PAGINA).map((p) => ({
+      id: p.id,
+      data: p.data,
+      checkin_em: p.checkin_em,
+      turma: p.turmas?.nome ?? "Turma",
+      origem: p.origem as MinhaPresenca["origem"],
+    })),
+    temMais: linhas.length > PRESENCAS_POR_PAGINA,
+  };
 }
