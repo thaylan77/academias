@@ -189,7 +189,12 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
   const [aceiteTermo, setAceiteTermo] = useState<boolean>(false);
 
   const idade = calcularIdade(dataNascimento);
-  const isMenor = idade !== null && idade < 18;
+  // O banco decide a maioridade pela data da academia (hoje_academia), que
+  // pode estar num fuso diferente do navegador. Se ele recusar por menor sem
+  // responsável, a página passa a exigir o responsável mesmo que a conta
+  // local diga 18 anos (vale até a data de nascimento mudar).
+  const [responsavelExigidoPeloBanco, setResponsavelExigidoPeloBanco] = useState(false);
+  const isMenor = (idade !== null && idade < 18) || responsavelExigidoPeloBanco;
 
   // Cada carga ganha um número; só a mais recente pode mexer na tela. Trocar
   // de unidade com uma consulta pendente não deixa a resposta atrasada
@@ -216,6 +221,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     // Turmas e plano são de uma unidade: não passam para a outra.
     setTurmasSelecionadas([]);
     setPlanoId("");
+    setResponsavelExigidoPeloBanco(false);
     try {
       const data = await buscarAcademiaPublica(slug);
       if (carga !== cargaAtual.current) return;
@@ -238,6 +244,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     setNome("");
     setCpf("");
     setDataNascimento("");
+    setResponsavelExigidoPeloBanco(false);
     setTelefone("");
     setEmail("");
     setResponsavelNome("");
@@ -339,7 +346,12 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
       setEnviada({ nome: nome.trim(), id: res.matricula_id || null });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
-      setErroMsg(res.mensagem || "Não foi possível enviar a matrícula. Tente de novo ou fale com a recepção.");
+      if (res.codigo === "menor_sem_responsavel") {
+        setResponsavelExigidoPeloBanco(true);
+        setErroMsg("Na data da academia, o aluno ainda tem menos de 18 anos: preencha o nome e o CPF do responsável legal, logo abaixo da data de nascimento, e envie de novo.");
+      } else {
+        setErroMsg(res.mensagem || "Não foi possível enviar a matrícula. Tente de novo ou fale com a recepção.");
+      }
     }
   };
 
@@ -565,7 +577,10 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                   id="dataNascimento"
                   type="date"
                   value={dataNascimento}
-                  onChange={(e) => setDataNascimento(e.target.value)}
+                  onChange={(e) => {
+                    setDataNascimento(e.target.value);
+                    setResponsavelExigidoPeloBanco(false);
+                  }}
                   className={CAMPO}
                   aria-describedby={idade !== null ? "idadeCalculada" : undefined}
                   required

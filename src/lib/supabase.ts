@@ -141,7 +141,7 @@ function academiaPublicaDemo(slug: string): AcademiaPublica | null {
 export async function submeterMatriculaOnline(
   slug: string,
   dados: MatriculaOnlinePayload
-): Promise<{ sucesso: boolean; matricula_id?: string; mensagem?: string; titulo?: string; acao?: string }> {
+): Promise<{ sucesso: boolean; matricula_id?: string; mensagem?: string; titulo?: string; acao?: string; codigo?: string }> {
   if (supabase) {
     try {
       const { data, error } = await supabase.rpc("matricula_online", {
@@ -155,6 +155,7 @@ export async function submeterMatriculaOnline(
           titulo: erroMapeado.titulo,
           mensagem: erroMapeado.mensagem,
           acao: erroMapeado.acaoSugerida,
+          codigo: erroMapeado.codigo,
         };
       }
       return { sucesso: true, matricula_id: data as string };
@@ -165,6 +166,7 @@ export async function submeterMatriculaOnline(
         titulo: erroMapeado.titulo,
         mensagem: erroMapeado.mensagem,
         acao: erroMapeado.acaoSugerida,
+        codigo: erroMapeado.codigo,
       };
     }
   }

@@ -497,3 +497,57 @@ describe("Telefone da matrícula: DDD e formato", () => {
     expect(telefoneCompleto("(11) 9888-7777")).toBe(false);
   });
 });
+
+describe("Maioridade: o banco (data da academia) prevalece", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("recusa menor_sem_responsavel mostra os campos do responsável, preserva o formulário e reenvia com eles", async () => {
+    const enviar = vi
+      .spyOn(supabaseLib, "submeterMatriculaOnline")
+      .mockResolvedValueOnce({ sucesso: false, codigo: "menor_sem_responsavel", mensagem: "Menor sem responsável." } as never)
+      .mockResolvedValueOnce({ sucesso: true, matricula_id: "m1" } as never);
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+
+    // Para o navegador já fez 18 anos hoje.
+    const hoje = new Date();
+    const aniversario = `${hoje.getFullYear() - 18}-${String(hoje.getMonth() + 1).padStart(2, "0")}-${String(hoje.getDate()).padStart(2, "0")}`;
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Ana Lima" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: aniversario } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
+    expect(screen.queryByLabelText(/Nome completo do responsável/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+
+    // O banco, na data da academia, ainda vê 17 anos.
+    expect(await screen.findByRole("alert")).toHaveTextContent(/responsável legal/);
+    expect(await screen.findByLabelText(/Nome completo do responsável/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Nome completo do aluno/i)).toHaveValue("Ana Lima");
+
+    fireEvent.change(screen.getByLabelText(/Nome completo do responsável/i), { target: { value: "Maria Lima" } });
+    fireEvent.change(screen.getByLabelText(/CPF do responsável/i), { target: { value: "11144477735" } });
+    enviarFormulario();
+    await waitFor(() => expect(enviar).toHaveBeenCalledTimes(2));
+    expect(enviar.mock.calls[1][1]).toMatchObject({ responsavel_nome: "Maria Lima", responsavel_cpf: "111.444.777-35" });
+  });
+
+  it("mudar a data de nascimento depois da recusa volta à conta local", async () => {
+    vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue(
+      { sucesso: false, codigo: "menor_sem_responsavel", mensagem: "x" } as never
+    );
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Ana Lima" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 30}-01-01` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+    expect(await screen.findByLabelText(/Nome completo do responsável/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 31}-01-01` } });
+    expect(screen.queryByLabelText(/Nome completo do responsável/i)).not.toBeInTheDocument();
+  });
+});
