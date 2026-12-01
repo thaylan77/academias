@@ -41,7 +41,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: Categorias do main (o PR não reescreve as próprias regras)
+      # As categorias vêm do main (o PR não reescreve as próprias regras) e vão
+      # para um caminho absoluto: a Action lê o arquivo a partir da pasta dela.
+      - name: Categorias do main
         if: env.TEM_CHAVE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,18 +51,48 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           arq=.github/seguranca/categorias-do-projeto.txt
-          if gh api "repos/$REPO/contents/$arq?ref=$BASE_SHA" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/categorias.txt"; then
-            cp "$RUNNER_TEMP/categorias.txt" "$arq"
+          destino="$RUNNER_TEMP/categorias-do-projeto.txt"
+          status=$(curl -sS -o "$destino" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/$REPO/contents/$arq?ref=$BASE_SHA")
+          case "$status" in
+            200) echo "Categorias lidas do main ($BASE_SHA)." ;;
+            404)
+              # Só no PR que cria o arquivo: o main ainda não o tem.
+              echo "::notice::$arq ainda não existe no main; usando a versão do PR."
+              cp "$arq" "$destino" ;;
+            *)
+              echo "::error::Não consegui ler as categorias do main (HTTP $status); análise cancelada."
+              exit 1 ;;
+          esac
+          test -s "$destino"
+
+      # A Action busca o diff pelo número do PR, não pelo sha do evento. Se a
+      # branch andou desde o evento, não analisa (o run do push novo decide).
+      - name: Head do PR ainda é o do evento
+        id: head
+        if: env.TEM_CHAVE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          atual=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          if [ "$atual" = "$HEAD_SHA" ]; then
+            echo "igual=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::$arq ainda não existe no main; usando a versão do PR."
+            echo "::warning::A branch andou ($HEAD_SHA -> $atual); esta execução não analisa."
+            echo "igual=false" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: anthropics/claude-code-security-review@0c6a49f1fa56a1d472575da86a94dbc1edb78eda # main em 2026-02-11
-        if: env.TEM_CHAVE == 'true'
+        if: env.TEM_CHAVE == 'true' && steps.head.outputs.igual == 'true'
         with:
           claude-api-key: ${{ secrets.CLAUDE_API_KEY }}
           claude-model: claude-opus-5-5
           comment-pr: true
           # src/types só tem tipos: database.ts (gerado pelo CI) e app.ts.
           exclude-directories: node_modules,dist,src/types
-          custom-security-scan-instructions: .github/seguranca/categorias-do-projeto.txt
+          custom-security-scan-instructions: ${{ runner.temp }}/categorias-do-projeto.txt

@@ -27,6 +27,15 @@ push) também foi do dono (`github.actor`). As categorias usadas são as do
 `CLAUDE_API_KEY`, o job registra um aviso e não revisa. Trocar a versão =
 PR com revisão do Codex.
 
+Risco que fica: a Action busca o diff pelo número do PR, não pelo sha do
+evento, e o Claude Code dela roda com a chave da Anthropic e o token do
+GitHub no ambiente. Um push de outra pessoa (só os apps instalados, como o
+Jules, têm escrita além do dono) no meio da análise poderia chegar ao
+processo. O workflow reduz a janela: o run do push novo cancela o anterior
+(`concurrency`) e a análise só começa se o head do PR ainda é o do evento.
+Fechar de vez exige outra integração (diff pelos shas do evento, chave
+isolada das ferramentas do agente, comentário em etapa separada).
+
 Cuidados:
 - PR do dono que traz código ou texto de terceiros (cópia de dependência,
   cherry-pick de PR externo) ainda passa pela Action: revise esse conteúdo

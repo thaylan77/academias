@@ -6,7 +6,7 @@
 
 **RPCs security definer and grants (Postgres/Supabase):**
 - Every `security definer` function must have `set search_path = ''`, fully qualified names (`public.tabela`), `revoke execute ... from public, anon` and an explicit grant. Postgres grants EXECUTE to PUBLIC by default: a function without `revoke ... from public` is callable by `anon` and `authenticated` even with no explicit grant.
-- A `security definer` RPC must check the caller's role and academia itself (`tem_papel`, `pode_gerir`, `sou_o_aluno`), because it bypasses RLS. Trusting an `academia_id` or `aluno_id` argument without that check is privilege escalation.
+- A `security definer` RPC that acts on data of an academia must check the caller's role and academia itself (`tem_papel`, `pode_gerir`, `sou_o_aluno`), because it bypasses RLS. Trusting an `academia_id` or `aluno_id` argument without that check is privilege escalation. The documented exceptions have their own rules instead: anonymous flows by `slug` (`academia_publica` only returns public data; `matricula_online` only creates a pending student and enrollment, never reads or changes existing ones) and `criar_academia` (any logged user, who becomes owner of the new academia only; reserved slugs refused).
 - Views must be `with (security_invoker = true)`; a view without it bypasses RLS.
 - Functions named `*_interna` or `gateway_*` are for `service_role` only: any path that lets `anon` or `authenticated` execute them (explicit grant or missing `revoke ... from public`) is a HIGH finding.
 
@@ -26,7 +26,7 @@
 - Anonymous flows (`matricula_online`, public enrollment page) must not let a visitor read or change data of existing students.
 
 **Money (cobrancas):**
-- Charges are never deleted; manual settlement and cancellation only through the RPCs. A path that changes amount, status or payer of a charge outside them, or lets a role without finance permission do it, is a HIGH finding.
+- Charges are never deleted. Team members settle or cancel only charges not issued at the gateway, and only through `baixar_cobranca_manual` and `cancelar_cobranca`; charges issued at the gateway change status only through the gateway flow (`service_role`: the webhook Edge Function and the `gateway_*` functions). A path that changes amount, status or payer of a charge outside these, lets a role without finance permission do it, or lets a user mark a gateway charge as paid, is a HIGH finding.
 
 **Personal data (LGPD):**
 - CPF, phone, e-mail, medical notes and data of minors and their guardians are personal data. Exposing them to another academia, to anonymous users, in logs, or in error messages is a finding.
