@@ -183,9 +183,20 @@ exigido e **não decide nada**.
 - Como ela roda de novo a cada push, a triagem não é de uma vez só: **antes
   do merge** (passo 7), confira a execução do `Segurança` no head atual e
   inclua na triagem os comentários que chegaram depois da última.
-- Se a Action não rodou, falhou ou não terminou no head atual (segredo
-  ausente, branch andou durante a análise, PR de outro autor), diga isso no
-  PR; não trate como revisão limpa.
+- Confira a **etapa da Action**, não o resultado do workflow: o job fica
+  verde mesmo quando pula a análise (por exemplo, sem o segredo). Na
+  execução do head atual:
+
+  ```bash
+  gh run view <id> --json headSha,jobs \
+    --jq '.headSha, (.jobs[].steps[] | select(.name | startswith("Run anthropics/claude-code-security-review")) | .conclusion)'
+  ```
+
+  Só conta como análise feita a etapa com `success` nesse head. `skipped`,
+  `failure`, `cancelled`, etapa ausente, job pulado (PR de outro autor) ou
+  nenhuma execução no head: diga no PR que a análise não rodou e por quê
+  (segredo ausente, branch andou durante a análise, PR de outro autor,
+  falha); não trate como revisão limpa.
 - O `requesting-code-review` do superpowers não substitui nem o Gemini, nem a
   Action, nem o Codex.
 
@@ -268,10 +279,11 @@ Mescle (squash) só se **todos** valerem, conferidos pela API nesta ordem:
    não estiver);
 6. se o PR enfraquece uma trava, o dono do projeto deu o ok explícito na
    sessão;
-7. a execução do `Segurança` no head atual foi conferida (5.3.1): os
-   comentários dela estão na triagem, ou o PR registra que ela não rodou,
-   falhou ou não terminou. O resultado dela não bloqueia o merge; a falta da
-   conferência, sim.
+7. a etapa `Run anthropics/claude-code-security-review` da execução do
+   `Segurança` no head atual foi conferida (5.3.1), e não só o resultado do
+   workflow: com `success`, os comentários dela estão na triagem; com
+   qualquer outra situação, o PR registra que a análise não rodou e por quê.
+   O resultado dela não bloqueia o merge; a falta da conferência, sim.
 
 Se qualquer item falhar, não mescle e avise.
 
