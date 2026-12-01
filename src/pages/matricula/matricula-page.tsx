@@ -22,23 +22,38 @@ import { Label } from "../../components/ui/label";
 const ETAPAS = 4;
 
 /**
- * Telefone digitado, colado ou preenchido pelo navegador. O preenchimento
- * automático e a colagem podem trazer o código do país (+55 11 98888-7777),
- * que a máscara nacional cortaria. Só tira o 55 quando o valor vem com "+"
- * ou chega de uma vez num campo vazio com 12 ou 13 dígitos: digitando, 55 é
- * um DDD válido (RS) e fica.
+ * Telefone digitado, colado ou preenchido pelo navegador. Nunca corta
+ * dígitos: número com mais de 11 dígitos fica visível, sem máscara, e o
+ * envio recusa (telefoneCompleto).
+ *
+ * O código do país sai quando o valor vem com "+55", ou quando um bloco de
+ * 12 ou 13 dígitos começando por 55 entra de uma vez (colagem ou
+ * preenchimento automático, inclusive por cima do que havia). Digitando um
+ * caractere por vez, 55 é DDD (RS) e fica.
  */
 export function telefoneNacional(novo: string, atual: string): string {
   let digitos = novo.replace(/\D/g, "");
-  const comCodigoDoPais =
-    novo.trim().startsWith("+55") ||
-    (atual === "" && digitos.startsWith("55") && (digitos.length === 12 || digitos.length === 13));
-  if (comCodigoDoPais) digitos = digitos.slice(2);
-  return formatarTelefone(digitos);
+  const antes = atual.replace(/\D/g, "");
+  const entrouDeUmaVez =
+    digitos.length > antes.length && (digitos.length - antes.length > 1 || !digitos.startsWith(antes));
+  if (novo.trim().startsWith("+55")) {
+    digitos = digitos.slice(2);
+  } else if (
+    !novo.trim().startsWith("+") &&
+    entrouDeUmaVez &&
+    digitos.startsWith("55") &&
+    (digitos.length === 12 || digitos.length === 13)
+  ) {
+    digitos = digitos.slice(2);
+  }
+  // Outro país (+ sem 55): fica como veio, com o "+", e o envio recusa.
+  if (novo.trim().startsWith("+") && !novo.trim().startsWith("+55")) return `+${digitos}`;
+  return digitos.length <= 11 ? formatarTelefone(digitos) : digitos;
 }
 
-/** DDD + número: 10 dígitos (fixo) ou 11 (celular). */
+/** DDD + número: 10 dígitos (fixo) ou 11 (celular); número de outro país, não. */
 export function telefoneCompleto(telefone: string): boolean {
+  if (telefone.trim().startsWith("+")) return false;
   const n = telefone.replace(/\D/g, "").length;
   return n === 10 || n === 11;
 }

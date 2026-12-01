@@ -304,12 +304,26 @@ describe("Telefone da matrícula (telefoneNacional)", () => {
     expect(telefoneNacional("551133334444", "")).toBe("(11) 3333-4444");
   });
 
-  it("digitando, 55 é DDD (RS) e fica", async () => {
+  it("colar por cima de um número já preenchido também tira o código do país", async () => {
     const { telefoneNacional } = await import("../pages/matricula/matricula-page");
+    expect(telefoneNacional("5511988887777", "(11) 3333-4444")).toBe("(11) 98888-7777");
+    expect(telefoneNacional("5511988887777", "(21) 99999-0000")).toBe("(11) 98888-7777");
+    expect(telefoneNacional("+55 11 98888-7777", "(21) 99999-0000")).toBe("(11) 98888-7777");
+  });
+
+  it("digitando, 55 é DDD (RS) e fica; dígito a mais não é cortado em silêncio", async () => {
+    const { telefoneNacional, telefoneCompleto } = await import("../pages/matricula/matricula-page");
     expect(telefoneNacional("5", "")).toBe("(5");
     expect(telefoneNacional("(55", "(5")).toBe("(55");
-    expect(telefoneNacional("(55) 99999-88887", "(55) 99999-8888")).toBe("(55) 99999-8888");
     expect(telefoneNacional("55999998888", "")).toBe("(55) 99999-8888");
+    // Um dígito a mais fica visível, sem máscara, e o envio recusa.
+    const longo = telefoneNacional("(55) 99999-88887", "(55) 99999-8888");
+    expect(longo).toBe("559999988887");
+    expect(telefoneCompleto(longo)).toBe(false);
+    // Número estrangeiro não vira nacional.
+    expect(telefoneCompleto(telefoneNacional("+1 415 555 0100", ""))).toBe(false);
+    // Apagar não mexe no código do país.
+    expect(telefoneNacional("55999998888", "559999988887")).toBe("(55) 99999-8888");
   });
 
   it("o WhatsApp preenchido com +55 chega inteiro na matrícula", async () => {
@@ -385,5 +399,33 @@ describe("Telefone da matrícula: campo e envio", () => {
     expect(telefoneCompleto("(55) 99999-8888")).toBe(true);
     expect(telefoneCompleto("(11) 98888-77")).toBe(false);
     expect(telefoneCompleto("")).toBe(false);
+  });
+});
+
+describe("Telefone da matrícula: número longo demais", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["aluno", /^WhatsApp(?! do)/i, /Confira o WhatsApp:/],
+    ["responsável", /WhatsApp do responsável/i, /Confira o WhatsApp do responsável/],
+  ])("WhatsApp do %s com dígitos a mais não é enviado nem cortado", async (_quem, campo, mensagem) => {
+    const enviar = vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Pedro Souza" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
+    fireEvent.change(await screen.findByLabelText(/Nome completo do responsável/i), { target: { value: "Maria Souza" } });
+    fireEvent.change(screen.getByLabelText(/CPF do responsável/i), { target: { value: "11144477735" } });
+    fireEvent.change(screen.getByLabelText(campo), { target: { value: "+1 415 555 0100 22" } });
+    expect(screen.getByLabelText(campo)).toHaveValue("+1415555010022");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(mensagem);
+    expect(enviar).not.toHaveBeenCalled();
   });
 });
