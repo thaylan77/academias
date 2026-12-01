@@ -551,3 +551,51 @@ describe("Maioridade: o banco (data da academia) prevalece", () => {
     expect(screen.queryByLabelText(/Nome completo do responsável/i)).not.toBeInTheDocument();
   });
 });
+
+describe("Maioridade: recusa atrasada e data corrigida", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("data corrigida antes da resposta: a recusa da data antiga não exige responsável na nova", async () => {
+    let responder: (r: unknown) => void = () => {};
+    const enviar = vi
+      .spyOn(supabaseLib, "submeterMatriculaOnline")
+      .mockImplementationOnce(() => new Promise((r) => (responder = r)) as never)
+      .mockResolvedValueOnce({ sucesso: true, matricula_id: "m1" } as never);
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+
+    const hoje = new Date();
+    const aniversario = `${hoje.getFullYear() - 18}-${String(hoje.getMonth() + 1).padStart(2, "0")}-${String(hoje.getDate()).padStart(2, "0")}`;
+    const adulto = `${hoje.getFullYear() - 30}-01-01`;
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Ana Lima" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: aniversario } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+    await waitFor(() => expect(enviar).toHaveBeenCalledTimes(1));
+
+    // Corrige a data enquanto a resposta não chega; depois chega a recusa.
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: adulto } });
+    responder({ sucesso: false, codigo: "menor_sem_responsavel", mensagem: "x" });
+    await screen.findByRole("alert");
+    expect(screen.queryByLabelText(/Nome completo do responsável/i)).not.toBeInTheDocument();
+
+    // Voltar para a data recusada volta a exigir o responsável; corrigir de
+    // novo tira a exigência.
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: aniversario } });
+    expect(screen.getByLabelText(/Nome completo do responsável/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: adulto } });
+    expect(screen.queryByLabelText(/Nome completo do responsável/i)).not.toBeInTheDocument();
+
+    // O reenvio com a data corrigida sai sem dados de responsável.
+    enviarFormulario();
+    await waitFor(() => expect(enviar).toHaveBeenCalledTimes(2));
+    expect(enviar.mock.calls[1][1]).toMatchObject({
+      data_nascimento: adulto,
+      responsavel_nome: undefined,
+      responsavel_cpf: undefined,
+    });
+  });
+});

@@ -192,9 +192,11 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
   // O banco decide a maioridade pela data da academia (hoje_academia), que
   // pode estar num fuso diferente do navegador. Se ele recusar por menor sem
   // responsável, a página passa a exigir o responsável mesmo que a conta
-  // local diga 18 anos (vale até a data de nascimento mudar).
-  const [responsavelExigidoPeloBanco, setResponsavelExigidoPeloBanco] = useState(false);
-  const isMenor = (idade !== null && idade < 18) || responsavelExigidoPeloBanco;
+  // local diga 18 anos, mas só para a data de nascimento que ele recusou:
+  // corrigir a data (mesmo com o envio ainda pendente) desfaz a exigência.
+  const [responsavelExigidoPara, setResponsavelExigidoPara] = useState<string | null>(null);
+  const isMenor =
+    (idade !== null && idade < 18) || (dataNascimento !== "" && responsavelExigidoPara === dataNascimento);
 
   // Cada carga ganha um número; só a mais recente pode mexer na tela. Trocar
   // de unidade com uma consulta pendente não deixa a resposta atrasada
@@ -221,7 +223,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     // Turmas e plano são de uma unidade: não passam para a outra.
     setTurmasSelecionadas([]);
     setPlanoId("");
-    setResponsavelExigidoPeloBanco(false);
+    setResponsavelExigidoPara(null);
     try {
       const data = await buscarAcademiaPublica(slug);
       if (carga !== cargaAtual.current) return;
@@ -244,7 +246,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     setNome("");
     setCpf("");
     setDataNascimento("");
-    setResponsavelExigidoPeloBanco(false);
+    setResponsavelExigidoPara(null);
     setTelefone("");
     setEmail("");
     setResponsavelNome("");
@@ -337,6 +339,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     // A resposta pertence à unidade em que o envio foi feito: se a página
     // trocou de unidade (nova carga) enquanto esperava, ela é descartada.
     const carga = cargaAtual.current;
+    const nascimentoEnviado = dataNascimento;
     const res = await submeterMatriculaOnline(slug, payload);
     if (carga !== cargaAtual.current) return;
     setSubmitting(false);
@@ -347,7 +350,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
       if (res.codigo === "menor_sem_responsavel") {
-        setResponsavelExigidoPeloBanco(true);
+        setResponsavelExigidoPara(nascimentoEnviado);
         setErroMsg("Na data da academia, o aluno ainda tem menos de 18 anos: preencha o nome e o CPF do responsável legal, logo abaixo da data de nascimento, e envie de novo.");
       } else {
         setErroMsg(res.mensagem || "Não foi possível enviar a matrícula. Tente de novo ou fale com a recepção.");
@@ -579,7 +582,6 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                   value={dataNascimento}
                   onChange={(e) => {
                     setDataNascimento(e.target.value);
-                    setResponsavelExigidoPeloBanco(false);
                   }}
                   className={CAMPO}
                   aria-describedby={idade !== null ? "idadeCalculada" : undefined}
