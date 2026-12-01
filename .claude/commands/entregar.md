@@ -202,17 +202,20 @@ exigido e **não decide nada**.
     --jq '.status, .headSha, (.jobs[].steps[] | select(.name | startswith("Run anthropics/claude-code-security-review")) | .conclusion)'
   ```
 
-  Só vale a execução cujo `head_sha` é o head atual **e** cujo
-  `pull_requests` contém o número deste PR.
+  Só valem as execuções cujo `head_sha` é o head atual **e** cujo
+  `pull_requests` contém o número deste PR. Pode haver mais de uma (por
+  exemplo, PR reaberto sem mudar o head): **todas** precisam estar
+  `completed`, e quem decide o caso é a **mais recente** (maior
+  `databaseId`), com a etapa dela.
 
   1. **Nenhuma execução que confirme o PR e o sha, consulta que falhou, ou
-     `status` diferente de `completed`** (na fila ou rodando): **não
-     mescle**. Espere
+     qualquer uma delas com `status` diferente de `completed`** (na fila ou
+     rodando): **não mescle**. Espere
      (`gh run watch <id>` quando houver id) e confira de novo; a análise pode
      publicar achados depois. Ausência não é "não rodou".
-  2. **Execução terminada, etapa com `success`:** os comentários dela entram
+  2. **Todas terminadas, etapa da mais recente com `success`:** os comentários dela entram
      na triagem.
-  3. **Execução terminada, etapa `skipped`, `failure` ou `cancelled`, ou job
+  3. **Todas terminadas, etapa da mais recente `skipped`, `failure` ou `cancelled`, ou job
      pulado** (PR de outro autor): registre no PR que a análise não rodou e
      por quê (segredo ausente, branch andou durante a análise, PR de outro
      autor, falha); não trate como revisão limpa. Com o registro feito, pode
@@ -302,12 +305,12 @@ Mescle (squash) só se **todos** valerem, conferidos pela API nesta ordem:
    não estiver);
 6. se o PR enfraquece uma trava, o dono do projeto deu o ok explícito na
    sessão;
-7. a execução do `Segurança` **deste PR** (número do PR em
-   `pull_requests`) **e do head atual** foi conferida pela "Regra da
-   conferência" da 5.3.1: ela existe e está `completed`, e o caso 2
-   (comentários na triagem) ou o caso 3 (registro no PR) foi cumprido.
-   Nenhuma execução que confirme o PR e o sha, consulta falhando ou ainda em
-   andamento (caso 1) impede o merge.
+7. as execuções do `Segurança` **deste PR** (número do PR em
+   `pull_requests`) **e do head atual** foram conferidas pela "Regra da
+   conferência" da 5.3.1: existem, **todas** estão `completed`, e o caso 2
+   ou o caso 3 da **mais recente** foi cumprido (comentários na triagem ou
+   registro no PR). Nenhuma execução que confirme o PR e o sha, consulta
+   falhando ou alguma ainda em andamento (caso 1) impede o merge.
 
 Se qualquer item falhar, não mescle e avise.
 
