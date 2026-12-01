@@ -149,6 +149,37 @@ describe("Matrícula: carregamento com o Supabase configurado", () => {
     expect(screen.getByRole("button", { name: "Enviar matrícula" })).toBeEnabled();
   });
 
+  it("com a página remontada por unidade (key), o envio antigo não rola a página nova nem a altera", async () => {
+    const rolar = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    let responderEnvio: (r: unknown) => void = () => {};
+    vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockImplementation(
+      () => new Promise((r) => (responderEnvio = r)) as never
+    );
+    rpc
+      .mockResolvedValueOnce({ data: ACADEMIA_DEMO_A, error: null })
+      .mockResolvedValueOnce({ data: { ...ACADEMIA_DEMO_A, nome: "Unidade B" }, error: null });
+
+    // Como o App faz: uma instância por unidade.
+    const { rerender } = render(<MatriculaPage key="unidade-a" slug="unidade-a" />);
+    await screen.findByText(ACADEMIA_DEMO_A.nome);
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Ana Lima" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 30}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp/i), { target: { value: "11988887777" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar matrícula" }));
+
+    rerender(<MatriculaPage key="unidade-b" slug="unidade-b" />);
+    await screen.findByText("Unidade B");
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Bruno" } });
+    responderEnvio({ sucesso: true, matricula_id: "id-da-unidade-a" });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(rolar).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Matrícula enviada" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Nome completo do aluno/i)).toHaveValue("Bruno");
+  });
+
   it("obterAcademiaPublica (usada pelo totem) mantém o contrato: falha vira o fallback, sem lançar", async () => {
     rpc.mockResolvedValueOnce({ data: null, error: { message: "Failed to fetch", code: "", hint: "", details: "" } });
     vi.spyOn(console, "warn").mockImplementation(() => {});

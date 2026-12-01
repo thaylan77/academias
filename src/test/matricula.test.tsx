@@ -295,35 +295,54 @@ describe("Tela de Matrícula Online", () => {
 });
 
 describe("Telefone da matrícula (telefoneNacional)", () => {
+  // Segundo argumento: true quando a mudança veio de digitar ou apagar;
+  // false para colagem, preenchimento automático ou troca do texto todo.
   it("número nacional, com +55 e colado com 55 dão o mesmo telefone", async () => {
     const { telefoneNacional } = await import("../pages/matricula/matricula-page");
-    expect(telefoneNacional("11988887777", "")).toBe("(11) 98888-7777");
-    expect(telefoneNacional("+55 11 98888-7777", "")).toBe("(11) 98888-7777");
-    expect(telefoneNacional("+55 (11) 98888-7777", "(11) 9")).toBe("(11) 98888-7777");
-    expect(telefoneNacional("5511988887777", "")).toBe("(11) 98888-7777");
-    expect(telefoneNacional("551133334444", "")).toBe("(11) 3333-4444");
+    expect(telefoneNacional("11988887777", false)).toBe("(11) 98888-7777");
+    expect(telefoneNacional("+55 11 98888-7777", false)).toBe("(11) 98888-7777");
+    expect(telefoneNacional("+55 (11) 98888-7777", true)).toBe("(11) 98888-7777");
+    expect(telefoneNacional("5511988887777", false)).toBe("(11) 98888-7777");
+    expect(telefoneNacional("551133334444", false)).toBe("(11) 3333-4444");
   });
 
-  it("colar por cima de um número já preenchido também tira o código do país", async () => {
-    const { telefoneNacional } = await import("../pages/matricula/matricula-page");
-    expect(telefoneNacional("5511988887777", "(11) 3333-4444")).toBe("(11) 98888-7777");
-    expect(telefoneNacional("5511988887777", "(21) 99999-0000")).toBe("(11) 98888-7777");
-    expect(telefoneNacional("+55 11 98888-7777", "(21) 99999-0000")).toBe("(11) 98888-7777");
+  it("colar por cima de outro número, de qualquer tamanho, também tira o código do país", async () => {
+    const { telefoneNacional, telefoneCompleto } = await import("../pages/matricula/matricula-page");
+    // O texto colado substitui o campo inteiro: o valor novo é só o colado.
+    expect(telefoneNacional("551133334444", false)).toBe("(11) 3333-4444");
+    expect(telefoneCompleto(telefoneNacional("551133334444", false))).toBe(true);
+    expect(telefoneNacional("5511988887777", false)).toBe("(11) 98888-7777");
   });
 
   it("digitando, 55 é DDD (RS) e fica; dígito a mais não é cortado em silêncio", async () => {
     const { telefoneNacional, telefoneCompleto } = await import("../pages/matricula/matricula-page");
-    expect(telefoneNacional("5", "")).toBe("(5");
-    expect(telefoneNacional("(55", "(5")).toBe("(55");
-    expect(telefoneNacional("55999998888", "")).toBe("(55) 99999-8888");
+    expect(telefoneNacional("5", true)).toBe("(5");
+    expect(telefoneNacional("(55", true)).toBe("(55");
+    expect(telefoneNacional("(55) 99999-8888", true)).toBe("(55) 99999-8888");
     // Um dígito a mais fica visível, sem máscara, e o envio recusa.
-    const longo = telefoneNacional("(55) 99999-88887", "(55) 99999-8888");
+    const longo = telefoneNacional("(55) 99999-88887", true);
     expect(longo).toBe("559999988887");
     expect(telefoneCompleto(longo)).toBe(false);
     // Número estrangeiro não vira nacional.
-    expect(telefoneCompleto(telefoneNacional("+1 415 555 0100", ""))).toBe(false);
+    expect(telefoneCompleto(telefoneNacional("+1 415 555 0100", false))).toBe(false);
     // Apagar não mexe no código do país.
-    expect(telefoneNacional("55999998888", "559999988887")).toBe("(55) 99999-8888");
+    expect(telefoneNacional("55999998888", true)).toBe("(55) 99999-8888");
+  });
+
+  it("o campo distingue digitar (insertText) de colar (insertFromPaste) pelo evento", async () => {
+    render(<MatriculaPage slug="honor-demo-a" />);
+    await screen.findByText(ACADEMIA);
+    const campo = screen.getByLabelText(/^WhatsApp(?! do)/i) as HTMLInputElement;
+
+    // Colagem de 12 dígitos com 55 por cima de um valor do mesmo tamanho.
+    fireEvent.change(campo, { target: { value: "559999988887" } });
+    fireEvent.input(campo, { target: { value: "551133334444" }, inputType: "insertFromPaste" });
+    expect(campo).toHaveValue("(11) 3333-4444");
+
+    // Digitando, o 12º dígito com DDD 55 não some nem vira código do país.
+    fireEvent.input(campo, { target: { value: "(55) 99999-8888" }, inputType: "insertText" });
+    fireEvent.input(campo, { target: { value: "(55) 99999-88887" }, inputType: "insertText" });
+    expect(campo).toHaveValue("559999988887");
   });
 
   it("o WhatsApp preenchido com +55 chega inteiro na matrícula", async () => {

@@ -26,21 +26,19 @@ const ETAPAS = 4;
  * dígitos: número com mais de 11 dígitos fica visível, sem máscara, e o
  * envio recusa (telefoneCompleto).
  *
- * O código do país sai quando o valor vem com "+55", ou quando um bloco de
- * 12 ou 13 dígitos começando por 55 entra de uma vez (colagem ou
- * preenchimento automático, inclusive por cima do que havia). Digitando um
- * caractere por vez, 55 é DDD (RS) e fica.
+ * O código do país sai quando o valor vem com "+55", ou quando o valor
+ * inteiro chega de uma vez (colagem, preenchimento automático, troca do
+ * texto todo, mesmo do mesmo tamanho) com 12 ou 13 dígitos começando por
+ * 55. Quem digita caractere a caractere ou apaga (`digitando`) mantém o 55:
+ * é DDD (RS).
  */
-export function telefoneNacional(novo: string, atual: string): string {
+export function telefoneNacional(novo: string, digitando: boolean): string {
   let digitos = novo.replace(/\D/g, "");
-  const antes = atual.replace(/\D/g, "");
-  const entrouDeUmaVez =
-    digitos.length > antes.length && (digitos.length - antes.length > 1 || !digitos.startsWith(antes));
   if (novo.trim().startsWith("+55")) {
     digitos = digitos.slice(2);
   } else if (
     !novo.trim().startsWith("+") &&
-    entrouDeUmaVez &&
+    !digitando &&
     digitos.startsWith("55") &&
     (digitos.length === 12 || digitos.length === 13)
   ) {
@@ -56,6 +54,16 @@ export function telefoneCompleto(telefone: string): boolean {
   if (telefone.trim().startsWith("+")) return false;
   const n = telefone.replace(/\D/g, "").length;
   return n === 10 || n === 11;
+}
+
+/**
+ * Se a mudança veio de digitar um caractere ou de apagar. Colagem
+ * (`insertFromPaste`), preenchimento automático (`insertReplacementText` ou
+ * sem `inputType`) e soltar texto contam como "de uma vez".
+ */
+function foiDigitado(e: React.ChangeEvent<HTMLInputElement>): boolean {
+  const tipo = (e.nativeEvent as InputEvent).inputType ?? "";
+  return tipo === "insertText" || tipo.startsWith("delete");
 }
 
 const CAMPO =
@@ -165,14 +173,20 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
   const idade = calcularIdade(dataNascimento);
   const isMenor = idade !== null && idade < 18;
 
-  useEffect(() => {
-    carregarDados();
-  }, [slug]);
-
   // Cada carga ganha um número; só a mais recente pode mexer na tela. Trocar
   // de unidade com uma consulta pendente não deixa a resposta atrasada
   // (sucesso ou falha) da unidade anterior sobrescrever a atual.
   const cargaAtual = useRef(0);
+
+  useEffect(() => {
+    carregarDados();
+    // Ao trocar de unidade (o App remonta a página por unidade) ou sair da
+    // tela, invalida tudo o que estava pendente: nada de rolar a página nova
+    // nem mexer em estado com a resposta de uma consulta ou envio antigos.
+    return () => {
+      cargaAtual.current++;
+    };
+  }, [slug]);
 
   const carregarDados = async () => {
     const carga = ++cargaAtual.current;
@@ -551,7 +565,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                   autoComplete="tel-national"
                   placeholder="(00) 00000-0000"
                   value={telefone}
-                  onChange={(e) => setTelefone(telefoneNacional(e.target.value, telefone))}
+                  onChange={(e) => setTelefone(telefoneNacional(e.target.value, foiDigitado(e)))}
                   className={CAMPO}
                   required
                 />
@@ -610,7 +624,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
                       type="tel"
                       placeholder="(00) 00000-0000"
                       value={responsavelTelefone}
-                      onChange={(e) => setResponsavelTelefone(telefoneNacional(e.target.value, responsavelTelefone))}
+                      onChange={(e) => setResponsavelTelefone(telefoneNacional(e.target.value, foiDigitado(e)))}
                       className={CAMPO}
                     />
                   </div>
