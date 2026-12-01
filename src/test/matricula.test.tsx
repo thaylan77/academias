@@ -46,6 +46,17 @@ describe("Tela de Matrícula Online", () => {
     expect(screen.getByRole("button", { name: "Enviar matrícula" })).toBeInTheDocument();
   });
 
+  it("build publicado sem o Supabase configurado não diz 'matrículas fechadas': mostra a falha", async () => {
+    vi.stubEnv("DEV", false);
+    try {
+      render(<MatriculaPage slug="honor-demo-a" />);
+      expect(await screen.findByRole("button", { name: "Tentar de novo" })).toBeInTheDocument();
+      expect(screen.queryByText(/Matrículas online fechadas/i)).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("deve exibir aviso quando a academia estiver com matrículas online fechadas", async () => {
     render(<MatriculaPage slug="honor-demo-b" />);
 

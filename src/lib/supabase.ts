@@ -95,6 +95,11 @@ export async function buscarAcademiaPublica(slug: string): Promise<AcademiaPubli
     return lerAcademiaPublica(data);
   }
 
+  // Build publicado sem a URL ou a chave: é falha de configuração, não
+  // "academia fechada". Só o DEV usa a demonstração.
+  if (!import.meta.env.DEV) {
+    throw new Error("Supabase não configurado neste build.");
+  }
   return academiaPublicaDemo(slug);
 }
 

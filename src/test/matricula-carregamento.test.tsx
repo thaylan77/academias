@@ -66,6 +66,54 @@ describe("Matrícula: carregamento com o Supabase configurado", () => {
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
   });
 
+  it("troca de unidade: falha atrasada da anterior não esconde a atual (nem com ela já carregada, nem carregando)", async () => {
+    type Resposta = { data: unknown; error: unknown };
+    const pendentes: Array<{ resolver: (r: Resposta) => void }> = [];
+    rpc.mockImplementation(
+      () => new Promise<Resposta>((resolver) => pendentes.push({ resolver }))
+    );
+    const falha = { data: null, error: { message: "Failed to fetch", code: "", hint: "", details: "" } };
+    const unidadeB = { ...ACADEMIA_DEMO_A, nome: "Unidade B" };
+
+    // 1) B carrega antes da falha atrasada de A.
+    const { rerender } = render(<MatriculaPage slug="unidade-a" />);
+    rerender(<MatriculaPage slug="unidade-b" />);
+    expect(pendentes).toHaveLength(2);
+    pendentes[1].resolver({ data: unidadeB, error: null });
+    expect(await screen.findByText("Unidade B")).toBeInTheDocument();
+    pendentes[0].resolver(falha);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText("Unidade B")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+
+    // 2) A falha atrasada chega enquanto a nova unidade ainda carrega.
+    rerender(<MatriculaPage slug="unidade-c" />);
+    rerender(<MatriculaPage slug="unidade-d" />);
+    expect(pendentes).toHaveLength(4);
+    pendentes[2].resolver(falha);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+    pendentes[3].resolver({ data: { ...ACADEMIA_DEMO_A, nome: "Unidade D" }, error: null });
+    expect(await screen.findByText("Unidade D")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+  });
+
+  it("troca de unidade: turmas marcadas numa unidade não vão para a outra", async () => {
+    rpc
+      .mockResolvedValueOnce({ data: ACADEMIA_DEMO_A, error: null })
+      .mockResolvedValueOnce({ data: { ...ACADEMIA_DEMO_A, nome: "Unidade B" }, error: null });
+    const { rerender } = render(<MatriculaPage slug="unidade-a" />);
+    await screen.findByText(ACADEMIA_DEMO_A.nome);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Muay Thai Fundamental/i }));
+    fireEvent.click(screen.getByRole("radio", { name: /Plano Kids Especial/i }));
+
+    rerender(<MatriculaPage slug="unidade-b" />);
+    await screen.findByText("Unidade B");
+    expect(screen.getByRole("checkbox", { name: /Muay Thai Fundamental/i })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /Plano Mensal Livre/i })).toBeChecked();
+    expect(screen.getByRole("region", { name: "Resumo" })).toHaveTextContent("A combinar com a recepção");
+  });
+
   it("obterAcademiaPublica (usada pelo totem) mantém o contrato: falha vira o fallback, sem lançar", async () => {
     rpc.mockResolvedValueOnce({ data: null, error: { message: "Failed to fetch", code: "", hint: "", details: "" } });
     vi.spyOn(console, "warn").mockImplementation(() => {});

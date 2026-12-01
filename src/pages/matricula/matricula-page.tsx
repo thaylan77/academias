@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AcademiaPublica,
   MatriculaOnlinePayload,
@@ -132,21 +132,33 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
     carregarDados();
   }, [slug]);
 
+  // Cada carga ganha um número; só a mais recente pode mexer na tela. Trocar
+  // de unidade com uma consulta pendente não deixa a resposta atrasada
+  // (sucesso ou falha) da unidade anterior sobrescrever a atual.
+  const cargaAtual = useRef(0);
+
   const carregarDados = async () => {
+    const carga = ++cargaAtual.current;
     setLoading(true);
     setFalhaAoCarregar(false);
     setErroMsg(null);
     setEnviada(null);
+    // Turmas e plano são de uma unidade: não passam para a outra.
+    setTurmasSelecionadas([]);
+    setPlanoId("");
     try {
       const data = await buscarAcademiaPublica(slug);
+      if (carga !== cargaAtual.current) return;
       setAcademia(data);
       if (data && data.planos.length > 0) {
         setPlanoId(data.planos[0].id);
       }
     } catch {
+      if (carga !== cargaAtual.current) return;
+      setAcademia(null);
       setFalhaAoCarregar(true);
     } finally {
-      setLoading(false);
+      if (carga === cargaAtual.current) setLoading(false);
     }
   };
 
