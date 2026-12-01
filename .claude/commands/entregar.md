@@ -183,24 +183,33 @@ exigido e **não decide nada**.
 - Como ela roda de novo a cada push, a triagem não é de uma vez só: **antes
   do merge** (passo 7), confira a execução do `Segurança` no head atual e
   inclua na triagem os comentários que chegaram depois da última.
-- Confira a **etapa da Action**, não o resultado do workflow: o job fica
-  verde mesmo quando pula a análise (por exemplo, sem o segredo). Na
-  execução do head atual:
+- **Regra da conferência** (a mesma do passo 7). O workflow dispara em
+  todo `pull_request`, então **todo head de PR tem uma execução esperada**
+  (quando a análise não cabe, o que fica pulado é o job ou a etapa, não a
+  execução). Ache a execução do head atual e leia a etapa da Action, não o
+  resultado do workflow, que fica verde mesmo quando a análise é pulada:
 
   ```bash
+  gh run list --workflow "Segurança" --event pull_request --commit <sha do head> \
+    --json databaseId,status --jq '.[]'
   gh run view <id> --json status,headSha,jobs \
     --jq '.status, .headSha, (.jobs[].steps[] | select(.name | startswith("Run anthropics/claude-code-security-review")) | .conclusion)'
   ```
 
-  Se a execução do head atual ainda não terminou (`status` diferente de
-  `completed`: na fila ou rodando), espere (`gh run watch <id>`) e confira
-  de novo: **não mescle com a análise em andamento**, porque ela pode
-  publicar achados depois da conferência. Com a execução terminada, só conta
-  como análise feita a etapa com `success` nesse head. `skipped`,
-  `failure`, `cancelled`, etapa ausente, job pulado (PR de outro autor) ou
-  nenhuma execução no head: diga no PR que a análise não rodou e por quê
-  (segredo ausente, branch andou durante a análise, PR de outro autor,
-  falha); não trate como revisão limpa.
+  1. **Execução ainda não listada, consulta que falhou, ou `status` diferente
+     de `completed`** (na fila ou rodando): **não mescle**. Espere
+     (`gh run watch <id>` quando houver id) e confira de novo; a análise pode
+     publicar achados depois. Ausência não é "não rodou".
+  2. **Execução terminada, etapa com `success`:** os comentários dela entram
+     na triagem.
+  3. **Execução terminada, etapa `skipped`, `failure` ou `cancelled`, ou job
+     pulado** (PR de outro autor): registre no PR que a análise não rodou e
+     por quê (segredo ausente, branch andou durante a análise, PR de outro
+     autor, falha); não trate como revisão limpa. Com o registro feito, pode
+     seguir.
+
+  O resultado da análise nunca bloqueia o merge; a conferência incompleta
+  (caso 1), sim.
 - O `requesting-code-review` do superpowers não substitui nem o Gemini, nem a
   Action, nem o Codex.
 
@@ -283,13 +292,11 @@ Mescle (squash) só se **todos** valerem, conferidos pela API nesta ordem:
    não estiver);
 6. se o PR enfraquece uma trava, o dono do projeto deu o ok explícito na
    sessão;
-7. a execução do `Segurança` no head atual **terminou** (`completed`; se
-   estiver na fila ou rodando, espere e confira de novo) e a etapa
-   `Run anthropics/claude-code-security-review` dela foi conferida (5.3.1),
-   e não só o resultado do workflow: com `success`, os comentários dela
-   estão na triagem; com
-   qualquer outra situação, o PR registra que a análise não rodou e por quê.
-   O resultado dela não bloqueia o merge; a falta da conferência, sim.
+7. a execução do `Segurança` no head atual foi conferida pela "Regra da
+   conferência" da 5.3.1: ela existe e está `completed`, e o caso 2
+   (comentários na triagem) ou o caso 3 (registro no PR) foi cumprido.
+   Execução não listada, consulta falhando ou ainda em andamento (caso 1)
+   impede o merge.
 
 Se qualquer item falhar, não mescle e avise.
 
