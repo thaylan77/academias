@@ -10,8 +10,9 @@ async function abrir() {
   await screen.findByText(ACADEMIA);
 }
 
+// Envia pelo botão, como a pessoa faz, e não disparando o submit no form.
 function enviarFormulario() {
-  fireEvent.submit(screen.getByLabelText(/Nome completo do aluno/i).closest("form")!);
+  fireEvent.click(screen.getByRole("button", { name: "Enviar matrícula" }));
 }
 
 function preencherAdulto() {
@@ -21,8 +22,8 @@ function preencherAdulto() {
   fireEvent.change(screen.getByLabelText(/^WhatsApp/i), { target: { value: "11988887777" } });
 }
 
-const grausCheios = () =>
-  Number(screen.getByRole("progressbar", { name: /Etapas da matrícula/i }).getAttribute("aria-valuenow"));
+const faixa = () => screen.getByRole("progressbar", { name: /Etapas da matrícula/i });
+const grausCheios = () => Number(faixa().getAttribute("aria-valuenow"));
 
 describe("Tela de Matrícula Online", () => {
   afterEach(() => {
@@ -94,6 +95,7 @@ describe("Tela de Matrícula Online", () => {
     const anoAtual = new Date().getFullYear();
     fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Pedro Souza" } });
     fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
     fireEvent.change(await screen.findByLabelText(/Nome completo do responsável/i), { target: { value: "Maria Souza" } });
     fireEvent.change(screen.getByLabelText(/CPF do responsável/i), { target: { value: "11144477735" } });
     fireEvent.change(screen.getByLabelText(/E-mail do responsável/i), { target: { value: " maria@exemplo.com " } });
@@ -104,34 +106,41 @@ describe("Tela de Matrícula Online", () => {
     expect(enviar.mock.calls[0][1]).toMatchObject({ responsavel_email: "maria@exemplo.com" });
   });
 
-  it("turmas e plano são controles de formulário: marcar pelo rótulo entra no envio e no resumo", async () => {
+  it("turmas e plano são controles de formulário: clicar no texto do rótulo marca, desmarca e entra no envio e no resumo", async () => {
     const enviar = vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
     await abrir();
 
+    // O clique vai no texto do cartão (o <label>), não no input.
     const turma = screen.getByRole("checkbox", { name: /Muay Thai Fundamental/i });
     expect(turma).not.toBeChecked();
-    fireEvent.click(turma);
+    fireEvent.click(screen.getByText("Muay Thai Fundamental"));
     expect(turma).toBeChecked();
+    fireEvent.click(screen.getByText("Jiu-Jitsu Adulto — Noite"));
+    fireEvent.click(screen.getByText("Jiu-Jitsu Adulto — Noite"));
+    expect(screen.getByRole("checkbox", { name: /Jiu-Jitsu Adulto/i })).not.toBeChecked();
 
-    const trimestral = screen.getByRole("radio", { name: /Plano Trimestral Fidelidade/i });
-    fireEvent.click(trimestral);
-    expect(trimestral).toBeChecked();
+    fireEvent.click(screen.getByText("Plano Trimestral Fidelidade"));
+    expect(screen.getByRole("radio", { name: /Plano Trimestral Fidelidade/i })).toBeChecked();
     expect(screen.getByRole("radio", { name: /Plano Mensal Livre/i })).not.toBeChecked();
 
-    const resumo = screen.getByRole("heading", { name: "Resumo" }).parentElement!;
+    const resumo = screen.getByRole("region", { name: "Resumo" });
     expect(resumo).toHaveTextContent("Muay Thai Fundamental");
+    expect(resumo).not.toHaveTextContent("Jiu-Jitsu Adulto");
     expect(resumo).toHaveTextContent("Plano Trimestral Fidelidade");
 
     preencherAdulto();
     fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
     enviarFormulario();
 
-    await waitFor(() => expect(enviar).toHaveBeenCalled());
+    await waitFor(() => expect(enviar).toHaveBeenCalledTimes(1));
     expect(enviar.mock.calls[0][1]).toMatchObject({ turma_ids: ["turma-mt-01"], plano_id: "plano-trimestral" });
   });
 
-  it("a faixa ganha um grau por etapa preenchida", async () => {
+  it("a faixa ganha (e perde) um grau por etapa e anuncia de 0 a 4 etapas", async () => {
     await abrir();
+    expect(faixa()).toHaveAttribute("aria-valuemin", "0");
+    expect(faixa()).toHaveAttribute("aria-valuemax", "4");
+    expect(faixa()).toHaveAttribute("aria-valuetext", "0 de 4 etapas");
     expect(grausCheios()).toBe(0);
 
     fireEvent.click(screen.getByRole("checkbox", { name: /Jiu-Jitsu Adulto/i }));
@@ -145,10 +154,33 @@ describe("Tela de Matrícula Online", () => {
 
     fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
     expect(grausCheios()).toBe(4);
+    expect(faixa()).toHaveAttribute("aria-valuetext", "4 de 4 etapas");
+
+    // Desfazer tira o grau.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Jiu-Jitsu Adulto/i }));
+    expect(grausCheios()).toBe(3);
   });
 
-  it("sem número devolvido pelo banco, não mostra protocolo inventado", async () => {
-    vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true } as never);
+  it("aluno menor: a etapa de dados só conta com o nome e o CPF do responsável", async () => {
+    await abrir();
+    const anoAtual = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Pedro Souza" } });
+    fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
+    expect(grausCheios()).toBe(0);
+
+    fireEvent.change(await screen.findByLabelText(/Nome completo do responsável/i), { target: { value: "Maria Souza" } });
+    expect(grausCheios()).toBe(0);
+    fireEvent.change(screen.getByLabelText(/CPF do responsável/i), { target: { value: "11144477735" } });
+    expect(grausCheios()).toBe(1);
+  });
+
+  it.each([
+    ["sem número", { sucesso: true }],
+    ["número nulo", { sucesso: true, matricula_id: null }],
+    ["número vazio", { sucesso: true, matricula_id: "" }],
+  ])("%s devolvido pelo banco: não mostra protocolo nenhum, muito menos inventado", async (_caso, resposta) => {
+    vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue(resposta as never);
     await abrir();
     preencherAdulto();
     fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
@@ -169,8 +201,28 @@ describe("Tela de Matrícula Online", () => {
     expect(await screen.findByText(/Número da solicitação/i)).toHaveTextContent("4b1c-real");
   });
 
-  it("'Fazer outra matrícula' limpa tudo, inclusive saúde, turmas e responsável", async () => {
-    vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
+  it("envio recusado: mostra a mensagem e não apaga o que foi digitado", async () => {
+    vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({
+      sucesso: false,
+      mensagem: "Já existe uma matrícula pendente com este CPF.",
+    } as never);
+    await abrir();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Muay Thai Fundamental/i }));
+    preencherAdulto();
+    fireEvent.change(screen.getByLabelText(/Observações médicas/i), { target: { value: "Asma" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Já existe uma matrícula pendente com este CPF.");
+    expect(screen.queryByRole("heading", { name: "Matrícula enviada" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Nome completo do aluno/i)).toHaveValue("Ana Lima");
+    expect(screen.getByLabelText(/Observações médicas/i)).toHaveValue("Asma");
+    expect(screen.getByRole("checkbox", { name: /Muay Thai Fundamental/i })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Enviar matrícula" })).toBeEnabled();
+  });
+
+  it("'Fazer outra matrícula' limpa tudo, e a próxima matrícula não leva nada da anterior", async () => {
+    const enviar = vi.spyOn(supabaseLib, "submeterMatriculaOnline").mockResolvedValue({ sucesso: true, matricula_id: "m1" } as never);
     await abrir();
 
     const anoAtual = new Date().getFullYear();
@@ -178,9 +230,12 @@ describe("Tela de Matrícula Online", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Plano Kids Especial/i }));
     fireEvent.change(screen.getByLabelText(/Nome completo do aluno/i), { target: { value: "Pedro Souza" } });
     fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
+    fireEvent.change(screen.getByLabelText(/CPF do aluno/i), { target: { value: "52998224725" } });
     fireEvent.change(screen.getByLabelText(/^WhatsApp(?! do)/i), { target: { value: "11988887777" } });
+    fireEvent.change(screen.getByLabelText(/^E-mail$/i), { target: { value: "pedro@exemplo.com" } });
     fireEvent.change(await screen.findByLabelText(/Nome completo do responsável/i), { target: { value: "Maria Souza" } });
     fireEvent.change(screen.getByLabelText(/CPF do responsável/i), { target: { value: "11144477735" } });
+    fireEvent.change(screen.getByLabelText(/WhatsApp do responsável/i), { target: { value: "11966665555" } });
     fireEvent.change(screen.getByLabelText(/E-mail do responsável/i), { target: { value: "maria@exemplo.com" } });
     fireEvent.change(screen.getByLabelText(/Contato de emergência/i), { target: { value: "João, 11977776666" } });
     fireEvent.change(screen.getByLabelText(/Observações médicas/i), { target: { value: "Asma" } });
@@ -189,11 +244,9 @@ describe("Tela de Matrícula Online", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Fazer outra matrícula" }));
 
-    expect(screen.getByLabelText(/Nome completo do aluno/i)).toHaveValue("");
-    expect(screen.getByLabelText(/Data de nascimento/i)).toHaveValue("");
-    expect(screen.getByLabelText(/^WhatsApp(?! do)/i)).toHaveValue("");
-    expect(screen.getByLabelText(/Contato de emergência/i)).toHaveValue("");
-    expect(screen.getByLabelText(/Observações médicas/i)).toHaveValue("");
+    for (const campo of [/Nome completo do aluno/i, /Data de nascimento/i, /CPF do aluno/i, /^WhatsApp(?! do)/i, /^E-mail$/i, /Contato de emergência/i, /Observações médicas/i]) {
+      expect(screen.getByLabelText(campo)).toHaveValue("");
+    }
     expect(screen.queryByLabelText(/E-mail do responsável/i)).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /Jiu-Jitsu Kids/i })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: /Plano Mensal Livre/i })).toBeChecked();
@@ -202,7 +255,30 @@ describe("Tela de Matrícula Online", () => {
 
     // Voltar a ser menor de idade não traz de volta os dados do responsável anterior.
     fireEvent.change(screen.getByLabelText(/Data de nascimento/i), { target: { value: `${anoAtual - 10}-05-15` } });
-    expect(await screen.findByLabelText(/Nome completo do responsável/i)).toHaveValue("");
-    expect(screen.getByLabelText(/E-mail do responsável/i)).toHaveValue("");
+    for (const campo of [/Nome completo do responsável/i, /CPF do responsável/i, /WhatsApp do responsável/i, /E-mail do responsável/i]) {
+      expect(await screen.findByLabelText(campo)).toHaveValue("");
+    }
+
+    // A segunda matrícula (adulto) sai só com os dados dela.
+    preencherAdulto();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Li e concordo/i }));
+    enviarFormulario();
+    await waitFor(() => expect(enviar).toHaveBeenCalledTimes(2));
+    expect(enviar.mock.calls[1][1]).toEqual({
+      nome: "Ana Lima",
+      cpf: undefined,
+      data_nascimento: `${anoAtual - 30}-05-15`,
+      telefone: "(11) 98888-7777",
+      email: undefined,
+      responsavel_nome: undefined,
+      responsavel_cpf: undefined,
+      responsavel_telefone: undefined,
+      responsavel_email: undefined,
+      contato_emergencia: undefined,
+      observacoes_medicas: undefined,
+      aceite_termo: true,
+      plano_id: "plano-mensal",
+      turma_ids: undefined,
+    });
   });
 });

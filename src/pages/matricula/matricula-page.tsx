@@ -225,7 +225,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
 
     if (res.sucesso) {
       // Só mostra o número que o banco devolveu: nunca um protocolo inventado.
-      setEnviada({ nome: nome.trim(), id: res.matricula_id ?? null });
+      setEnviada({ nome: nome.trim(), id: res.matricula_id || null });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
       setErroMsg(res.mensagem || "Não foi possível enviar a matrícula. Tente de novo ou fale com a recepção.");
@@ -637,8 +637,8 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
             </label>
           </Etapa>
 
-          <div className="rounded-md border border-faixa/15 bg-white p-5">
-            <h2 className="text-base font-bold text-faixa">Resumo</h2>
+          <section aria-labelledby="resumo" className="rounded-md border border-faixa/15 bg-white p-5">
+            <h2 id="resumo" className="text-base font-bold text-faixa">Resumo</h2>
             <dl className="mt-3 space-y-2 text-base">
               <div className="flex gap-3">
                 <dt className="w-16 shrink-0 text-faixa/60">Turmas</dt>
@@ -666,7 +666,7 @@ export const MatriculaPage: React.FC<MatriculaPageProps> = ({ slug }) => {
             >
               {submitting ? "Enviando..." : "Enviar matrícula"}
             </Button>
-          </div>
+          </section>
         </form>
       </div>
     </div>
