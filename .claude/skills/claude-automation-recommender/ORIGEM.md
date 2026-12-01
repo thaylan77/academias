@@ -1,7 +1,12 @@
 # Origem
 
-Cópia sem alteração da skill `claude-automation-recommender` do plugin
-oficial `claude-code-setup` (Anthropic, licença Apache 2.0, em `LICENSE`).
+Cópia da skill `claude-automation-recommender` do plugin oficial
+`claude-code-setup` (Anthropic, licença Apache 2.0, em `LICENSE`).
+
+Única alteração local: a seção "Regras deste projeto" no `SKILL.md`, logo
+depois da introdução, que filtra as recomendações pelo `AGENTS.md` (por
+exemplo, nada de MCP com escrita no `honorteam-dev`). Os arquivos de
+`references/` estão idênticos aos da origem.
 
 - Repositório: https://github.com/anthropics/claude-plugins-official
 - Caminho: `plugins/claude-code-setup/skills/claude-automation-recommender/`

@@ -10,6 +10,22 @@ Analyze codebase patterns to recommend tailored Claude Code automations across a
 
 **This skill is read-only.** It analyzes the codebase and outputs recommendations. It does NOT create or modify any files. Users implement the recommendations themselves or ask Claude separately to help build them.
 
+## Regras deste projeto (acréscimo local; valem acima do resto deste arquivo)
+
+- Toda recomendação passa pelo `AGENTS.md`. Descarte ou adapte a que o
+  contrarie, e diga por quê.
+- **Supabase/PostgreSQL MCP:** não recomende acesso de escrita ao
+  `honorteam-dev` (ref `eugtoifaryynoqwozgcc`). Lá só entra `main`, via
+  `supabase db push` depois do merge; testes pgTAP e geração de tipos nunca
+  rodam contra ele. Se recomendar MCP para esse projeto, só somente leitura
+  e sem `service_role`, com esse limite escrito na recomendação.
+- Nada de `supabase start`, `db reset` ou `test db` na máquina principal
+  (sem Docker).
+- Recomendação que mexa em `.claude/`, `AGENTS.md`, `CLAUDE.md`, `.github/`
+  ou `scripts/` é código que roda: vai por PR com revisão do Codex. Plugin de
+  terceiros entra com versão fixa (cópia no repositório ou ref fixa), nunca
+  seguindo um marketplace que atualiza sozinho.
+
 ## Output Guidelines
 
 - **Recommend 1-2 of each type**: Don't overwhelm - surface the top 1-2 most valuable automations per category
