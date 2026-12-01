@@ -16,6 +16,10 @@ avise.
 - Liste as dependências (issues ou PRs citados como pré-requisito). Se alguma
   ainda não estiver em `main`, **pare e avise** qual falta. Não comece por cima
   de branch de feature.
+- Escopo ou caminho em aberto: use as skills `brainstorming` e
+  `writing-plans` do superpowers para fechar o plano antes do código. O
+  plano fica na sessão ou na descrição do PR, nunca commitado (`CLAUDE.md`,
+  "Plugins e skills").
 
 ## 2. Branch
 
@@ -27,7 +31,13 @@ avise.
 - Siga o `AGENTS.md`: regras multi-tenant, papéis e permissões, convenções e
   códigos estáveis no `hint`.
 - Toda mudança vem com teste: pgTAP para banco e RLS (com 2 academias),
-  Vitest para o front.
+  Vitest para o front. Escreva o teste antes (skill `test-driven-development`
+  do superpowers) e, diante de bug ou teste que falha sem motivo claro, use a
+  `systematic-debugging` antes de mexer no código.
+- Tela nova ou redesenho: comece pela skill `frontend-design`. Apresente ao
+  dono do projeto o plano visual (paleta, tipografia, layout e o que corrige
+  de comportamento) e **espere aprovação antes do código**. Ajuste pequeno de
+  tela que já existe não precisa.
 - Mudança de schema: o plano vai na descrição do PR. Apresente o plano e
   **espere aprovação antes de escrever a migration** só nos três casos do
   `CLAUDE.md`: perda ou alteração irreversível de dados existentes; mudança
@@ -42,6 +52,14 @@ avise.
 - `npm test`, `npm run lint` e `npm run build`.
 - Isso ajuda a desenvolver, mas não conta como verde: o verde oficial é o CI.
   Diga no PR o que rodou onde.
+- Antes de dizer que terminou, siga a skill `verification-before-completion`
+  do superpowers: só conta como feito o que você rodou e viu passar nesta
+  sessão.
+- **`/security-review`** antes de abrir o PR quando a branch muda
+  `supabase/` (migrations, RPCs, RLS, Edge Functions), login ou papéis,
+  dinheiro, `.github/` ou `.claude/`. Ele lê as categorias do projeto de
+  `.github/seguranca/categorias-do-projeto.txt` (no `origin/main`). Corrija
+  o que proceder antes do PR e registre no PR que rodou e o resultado.
 
 ## 5. Atualizar com `main`, abrir o PR e revisar
 
@@ -147,6 +165,24 @@ Depois:
 - Erro 503 do serviço é passageiro: repita. Se a revisão voltar vazia ou com
   erro (cota, login, tempo esgotado), diga isso no PR, não trate como
   revisão limpa e siga para o Codex.
+- Se o diff de **um só arquivo** passa do limite da linha de comando, a parte
+  dele volta vazia e repetir não adianta. Diga no PR qual arquivo ficou sem o
+  Gemini e peça no foco do Codex que revise esse arquivo inteiro.
+
+### 5.3.1 Comentários da Action "Segurança"
+
+O workflow `Segurança` (`.github/workflows/seguranca.yml`) comenta sozinho
+os achados de segurança em cada push de PR aberto pelo dono do repositório.
+É informativo: não é check exigido e **não decide nada**.
+
+- Faça a triagem dos comentários dele **junto com a do Gemini**, no mesmo
+  comentário e no mesmo formato: cada achado com fundamento é corrigido ou
+  vira issue; cada um sem fundamento leva uma linha dizendo por que não
+  procede.
+- Se a Action não rodou (segredo ausente, branch andou durante a análise,
+  PR de outro autor), diga isso no PR; não trate como revisão limpa.
+- O `requesting-code-review` do superpowers não substitui nem o Gemini, nem a
+  Action, nem o Codex.
 
 ### 5.4 Revisão final: Codex
 
@@ -157,8 +193,9 @@ das correções vindas do Gemini:
 scripts/revisao-externa.sh codex "$(git rev-parse HEAD)" "<saída>" "<foco>"
 ```
 
-O foco diz o que a issue pede, manda seguir o `AGENTS.md`, responder em
-português e terminar com uma única linha final:
+O foco diz o que a issue pede, cita o arquivo que ficou sem o Gemini (se
+houver), manda seguir o `AGENTS.md`, responder em português e terminar com
+uma única linha final:
 `APROVADO: <sha completo do head>` ou `MUDANÇAS: <sha completo do head>`.
 O plugin devolve essa linha como último item da lista "Next steps"
 (`- APROVADO: <sha>`): vale assim, desde que seja a última linha, o sha seja
@@ -258,6 +295,9 @@ Siga sem perguntar, exceto:
 
 - decisão de produto (regra de negócio que a issue ou a spec não define);
 - plano de schema que cai num dos três casos de aprovação prévia (passo 3);
+- plano visual de tela nova ou redesenho (passo 3);
+- risco que só o dono pode aceitar (por exemplo, um achado de segurança que
+  a correção possível só reduz): mostre o risco que fica e as opções;
 - o PR enfraquece uma trava (passo 5): espere o ok explícito antes do merge;
 - você e o Codex discordarem **duas vezes no mesmo ponto**: pare, mostre as
   duas posições e espere a decisão;
