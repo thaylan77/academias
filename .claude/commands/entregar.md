@@ -221,8 +221,13 @@ exigido e **não decide nada**.
      autor, falha); não trate como revisão limpa. Com o registro feito, pode
      seguir.
 
+  Em qualquer caso, **todo comentário que a Action publicou no PR**, de
+  qualquer execução, está na triagem antes do merge: o caso da mais recente
+  diz se a análise do head atual rodou, mas não dispensa a triagem do que
+  execuções anteriores publicaram.
+
   O resultado da análise nunca bloqueia o merge; a conferência incompleta
-  (caso 1), sim.
+  (caso 1) e comentário da Action sem triagem, sim.
 - O `requesting-code-review` do superpowers não substitui nem o Gemini, nem a
   Action, nem o Codex.
 
@@ -307,10 +312,11 @@ Mescle (squash) só se **todos** valerem, conferidos pela API nesta ordem:
    sessão;
 7. as execuções do `Segurança` **deste PR** (número do PR em
    `pull_requests`) **e do head atual** foram conferidas pela "Regra da
-   conferência" da 5.3.1: existem, **todas** estão `completed`, e o caso 2
-   ou o caso 3 da **mais recente** foi cumprido (comentários na triagem ou
-   registro no PR). Nenhuma execução que confirme o PR e o sha, consulta
-   falhando ou alguma ainda em andamento (caso 1) impede o merge.
+   conferência" da 5.3.1: existem, **todas** estão `completed`, o caso 2
+   ou o caso 3 da **mais recente** foi cumprido, e **todo comentário que a
+   Action publicou no PR**, de qualquer execução, está na triagem. Nenhuma
+   execução que confirme o PR e o sha, consulta falhando, alguma ainda em
+   andamento (caso 1) ou comentário da Action sem triagem impede o merge.
 
 Se qualquer item falhar, não mescle e avise.
 
