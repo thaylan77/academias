@@ -1,0 +1,27 @@
+**Multi-tenant (academia_id) - Honor Team:**
+- Every business table has `academia_id uuid not null`, RLS enabled and policies built on the helpers `tem_papel(academia_id, papeis[])` (read) and `pode_gerir(academia_id, papeis[])` (write). A new table or policy that skips them, uses `using (true)`, or lets a user of academia A read or change rows of academia B is a HIGH finding.
+- References between tables must be composite foreign keys `(academia_id, x_id) references x (academia_id, id)`. A plain FK on `x_id` lets a row of one academia point to a row of another academia by UUID.
+- The trigger `<tabela>_academia_imutavel` (function `bloqueia_troca_academia`) must exist on every business table: no row may move to another academia.
+- Front-end queries must filter by the selected `academia_id`, but the front-end is not a security boundary: report missing checks only in SQL, RLS, RPCs and Edge Functions.
+
+**RPCs security definer (Postgres/Supabase):**
+- Every `security definer` function must have `set search_path = ''`, fully qualified names (`public.tabela`), `revoke execute ... from public, anon` and an explicit grant. A missing one is a finding.
+- A `security definer` RPC must check the caller's role and academia itself (`tem_papel`, `pode_gerir`, `sou_o_aluno`), because it bypasses RLS. Trusting an `academia_id` or `aluno_id` argument without that check is privilege escalation.
+- RLS policies that call `auth.uid()` must use `(select auth.uid())`.
+- Views must be `with (security_invoker = true)`; a view without it bypasses RLS.
+- Functions named `*_interna` or `gateway_*` are for `service_role` only: a grant to `authenticated` or `anon` is a HIGH finding.
+
+**Supabase keys and Edge Functions:**
+- The `service_role` key must never reach the front-end (`src/`), a `VITE_*` variable, or the repository. Only Edge Functions in `supabase/functions/` may use it.
+- An Edge Function that uses `service_role` must authenticate the caller (JWT) and check role and academia before acting on their behalf.
+- Anonymous flows (`matricula_online`, public enrollment page) must not let a visitor read or change data of existing students.
+
+**Team membership, login and roles:**
+- Joining the team only through the invite (`aceitar_convite`) or `criar_academia`. A path that lets `authenticated` insert into `membros_academia`, change the holder of a link, promote a student or totem link to the team, or leave an academia without an active owner is a HIGH finding.
+- The academia subscription gate: writes go through `pode_gerir`, which requires the SaaS subscription in good standing. A write path that skips it (except `anonimizar_aluno`, the documented LGPD exception) is a finding.
+
+**Money (cobrancas):**
+- Charges are never deleted; manual settlement and cancellation only through the RPCs. A path that changes amount, status or payer of a charge outside them, or lets a role without finance permission do it, is a HIGH finding.
+
+**Personal data (LGPD):**
+- CPF, phone, e-mail, medical notes and data of minors and their guardians are personal data. Exposing them to another academia, to anonymous users, in logs, or in error messages is a finding.
