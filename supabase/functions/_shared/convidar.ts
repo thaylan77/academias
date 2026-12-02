@@ -198,25 +198,11 @@ async function processarEnvio(c: Criado, deps: DepsConvidar): Promise<void> {
   if (!falha) {
     falha = await deps.enviarLinkMagico(c.email, redirectTo);
   }
-  // A neutralização aqui é defesa extra: o acesso à equipe só vem depois da
-  // prova de senha (definir_senha_comprovada_interna), que revoga as outras
-  // sessões e todos os tokens de uso único da conta antes de gravar a senha.
-  // Uma falha ou um clique no link antes deste passo não abre acesso nenhum.
-  if (!falha && conta) {
-    for (let tentativa = 1; tentativa <= 2; tentativa++) {
-      const n = await deps.rpc("neutralizar_conta_nao_confirmada_interna", { p_user_id: conta });
-      if (!n.error) break;
-      if (tentativa === 2) {
-        deps.log(
-          `convidar-membro: link enviado, mas a neutralização da conta falhou (código ${codigoDoErro(n.error)})`,
-        );
-      }
-    }
-  }
-
-  // 4. A reserva do envio: confirmada se o Auth aceitou; liberada se recusou
-  //    de vez ou nem chegou a tentar. Falha de rede, 5xx ou 408 não diz se o
-  //    e-mail saiu: a reserva fica até o expurgo (lado seguro contra spam).
+  // 4. A reserva do envio, logo depois do Auth (antes de qualquer outro
+  //    passo que possa demorar ou falhar): confirmada se o Auth aceitou;
+  //    liberada se recusou de vez ou nem chegou a tentar. Falha de rede, 5xx
+  //    ou 408 não diz se o e-mail saiu: a reserva fica até o expurgo (lado
+  //    seguro contra spam).
   if (c.envio_id) {
     if (!falha) {
       await resolverReserva(deps, "confirmar_envio_convite_interna", c.envio_id);
@@ -226,5 +212,27 @@ async function processarEnvio(c: Criado, deps: DepsConvidar): Promise<void> {
   }
   if (falha) {
     deps.log(`convidar-membro: e-mail não saiu para ${emailMascarado(c.email)} (status ${falha.status ?? "?"})`);
+    return;
+  }
+
+  // 5. Neutralização, defesa extra e com falha isolada: o acesso à equipe só
+  //    vem depois da prova de senha (definir_senha_comprovada_interna), que
+  //    revoga as outras sessões e todos os tokens de uso único da conta antes
+  //    de gravar a senha. Uma falha aqui, ou um clique no link antes deste
+  //    passo, não abre acesso nenhum nem afeta a reserva já resolvida.
+  if (conta) {
+    for (let tentativa = 1; tentativa <= 2; tentativa++) {
+      let codigo: string | null = null;
+      try {
+        const n = await deps.rpc("neutralizar_conta_nao_confirmada_interna", { p_user_id: conta });
+        if (!n.error) break;
+        codigo = codigoDoErro(n.error);
+      } catch (e) {
+        codigo = e instanceof Error ? e.name : "exceção";
+      }
+      if (tentativa === 2) {
+        deps.log(`convidar-membro: link enviado, mas a neutralização da conta falhou (código ${codigo})`);
+      }
+    }
   }
 }

@@ -368,3 +368,22 @@ Deno.test("neutralização falha uma vez depois do envio: tenta de novo, sem log
   assertEquals(r.logs.filter((l) => l.includes("neutralização da conta falhou")).length, 0);
   assertEquals(r.de("rpc:confirmar_envio_convite_interna").length, 1);
 });
+
+Deno.test("reserva confirmada antes da neutralização; exceção na neutralização não a afeta", async () => {
+  const s = depsSimuladas({ rpc: { criar_convite_interna: criado("nao_confirmada") } });
+  const original = s.deps.rpc;
+  s.deps.rpc = (nome, args) => {
+    if (nome === "neutralizar_conta_nao_confirmada_interna") {
+      s.chamadas.push({ nome: "rpc:" + nome, args: [args] });
+      return Promise.reject(new TypeError("worker caiu"));
+    }
+    return original(nome, args);
+  };
+  const r = await convidarMembro(pedido(CORPO), s.deps);
+  assertEquals(r.status, 200);
+  const n = s.nomes();
+  assert(n.indexOf("rpc:confirmar_envio_convite_interna") < n.indexOf("rpc:neutralizar_conta_nao_confirmada_interna"));
+  assertEquals(s.de("rpc:confirmar_envio_convite_interna").length, 1);
+  assertEquals(s.de("rpc:neutralizar_conta_nao_confirmada_interna").length, 2);
+  assert(s.logs.some((l) => l.includes("neutralização da conta falhou (código TypeError)")));
+});
