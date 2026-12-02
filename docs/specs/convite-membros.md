@@ -336,6 +336,15 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   recusado com 429; o convite fica pendente e a falha, no log. Com SMTP próprio,
   dimensione esses limites no painel do Auth; mandar o link por um provedor
   transacional próprio fica para depois.
+- **Limitação aceita do Auth** (decisão do dono do projeto na revisão do PR
+  84): ao receber `signInWithOtp` para uma conta não confirmada, o Auth
+  (v2.198.0) limpa a senha dela antes de tentar enviar, mesmo que o envio
+  depois seja recusado pelo limite. Quem acabou de se cadastrar e é convidado
+  logo em seguida pode perder a senha escolhida no cadastro; ainda confirma
+  pelo e-mail do cadastro e define outra senha ("esqueci a senha" ou o
+  próprio convite). O efeito não é exclusivo do convite: o endpoint é
+  público, e qualquer pessoa já o provoca sem passar pela `convidar-membro`.
+  Some quando o link sair por `generateLink` e um provedor próprio.
 - A `concluir-senha` recebe `{ senha }` e só aceita token de sessão aberta
   por link (`amr` com `otp`, `magiclink`, `invite`, `recovery`,
   `email/signup` ou `email_change`, a mesma lista do aceite) e com `session_id`; senão, `convite_exige_link`.
