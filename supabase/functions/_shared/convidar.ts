@@ -198,10 +198,19 @@ async function processarEnvio(c: Criado, deps: DepsConvidar): Promise<void> {
   if (!falha) {
     falha = await deps.enviarLinkMagico(c.email, redirectTo);
   }
+  // A neutralização aqui é defesa extra: o acesso à equipe só vem depois da
+  // prova de senha (definir_senha_comprovada_interna), que revoga as outras
+  // sessões e todos os tokens de uso único da conta antes de gravar a senha.
+  // Uma falha ou um clique no link antes deste passo não abre acesso nenhum.
   if (!falha && conta) {
-    const n = await deps.rpc("neutralizar_conta_nao_confirmada_interna", { p_user_id: conta });
-    if (n.error) {
-      deps.log(`convidar-membro: link enviado, mas a neutralização da conta falhou (código ${codigoDoErro(n.error)})`);
+    for (let tentativa = 1; tentativa <= 2; tentativa++) {
+      const n = await deps.rpc("neutralizar_conta_nao_confirmada_interna", { p_user_id: conta });
+      if (!n.error) break;
+      if (tentativa === 2) {
+        deps.log(
+          `convidar-membro: link enviado, mas a neutralização da conta falhou (código ${codigoDoErro(n.error)})`,
+        );
+      }
     }
   }
 

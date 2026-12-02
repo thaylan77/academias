@@ -235,7 +235,12 @@ A entrada é `{ academia_id, email, papel }`, com o JWT de quem convida.
      neutralização sempre revoga as sessões e os tokens sensíveis; a senha
      só é trocada quando ainda existe uma que não seja a que ela mesma gravou
      (hash em `app_metadata.neutralizada`), e numa conta sem senha (já limpa
-     pelo Auth) não há senha a trocar;
+     pelo Auth) não há senha a trocar; a neutralização é defesa extra: o acesso à
+     equipe só vem depois da prova de senha (`definir_senha_comprovada_interna`),
+     que revoga as outras sessões e todos os tokens de uso único antes de
+     gravar a senha. Por isso uma falha da neutralização depois do envio (a
+     função tenta duas vezes e registra no log) ou um clique no link antes
+     dela não abre acesso;
    - `confirmada`: manda o link mágico (`signInWithOtp`,
      `shouldCreateUser: false`).
 

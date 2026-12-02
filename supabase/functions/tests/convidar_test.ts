@@ -356,3 +356,15 @@ Deno.test("falha na preparação da conta: libera a reserva sem assumir", async 
   assertEquals(r.de("rpc:assumir_envio_convite_interna").length, 0);
   assertEquals(r.de("rpc:liberar_envio_convite_interna").length, 1);
 });
+
+Deno.test("neutralização falha uma vez depois do envio: tenta de novo, sem log de falha", async () => {
+  const r = await chama({
+    rpc: {
+      criar_convite_interna: criado("nao_confirmada"),
+      neutralizar_conta_nao_confirmada_interna: [{ error: { code: "40P01" } }, { data: true }],
+    },
+  });
+  assertEquals(r.de("rpc:neutralizar_conta_nao_confirmada_interna").length, 2);
+  assertEquals(r.logs.filter((l) => l.includes("neutralização da conta falhou")).length, 0);
+  assertEquals(r.de("rpc:confirmar_envio_convite_interna").length, 1);
+});

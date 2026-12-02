@@ -694,3 +694,72 @@ Deno.test({
     assertEquals(tentativas.data?.length, 5, "só 5 tentativas registradas");
   },
 });
+
+Deno.test({
+  name: "neutralização que falha depois do envio: o aceite fica bloqueado até a prova de senha, que revoga o resto",
+  ignore: !ativo,
+  async fn() {
+    const dono = await prepararDono("falha-neutro-dono");
+    const endereco = email("falha-neutro");
+    // Conta não confirmada com um token de recuperação já emitido.
+    const conta = await dono.c.servico.auth.admin.createUser({
+      email: endereco,
+      email_confirm: false,
+      password: "senha-de-quem-criou-1",
+    });
+    if (conta.error) throw conta.error;
+    const rec = await dono.c.servico.auth.admin.generateLink({ type: "recovery", email: endereco });
+    if (rec.error) throw rec.error;
+
+    // O link sai, e a neutralização falha nas duas tentativas.
+    const base = depsConvidar(dono.c, "http://127.0.0.1:3000");
+    const deps = {
+      ...base,
+      rpc(nome: string, args: Record<string, unknown>) {
+        if (nome === "neutralizar_conta_nao_confirmada_interna") {
+          return Promise.resolve({ data: null, error: { code: "57014", message: "falha transitória" } });
+        }
+        return base.rpc(nome, args);
+      },
+    };
+    const r = await convidarMembro(
+      pedido(dono.token, { academia_id: dono.academiaId, email: endereco, papel: "professor" }),
+      deps,
+    );
+    const { convite_id } = await r.json();
+
+    // A pessoa abre o link do convite (antes de qualquer limpeza).
+    const textos = await emailsPara(endereco);
+    const achado = textos.map((x) =>
+      x.replace(/&amp;/g, "&").match(/https?:\/\/[^\s"'<>]+\/auth\/v1\/verify\?[^\s"'<>]+/)
+    )
+      .find((m) => m);
+    assert(achado, "o e-mail do convite chegou com o link");
+    const abre = await fetch(achado[0], { redirect: "manual" });
+    await abre.body?.cancel();
+    const fragmento = new URLSearchParams((abre.headers.get("Location") ?? "").split("#")[1] ?? "");
+    const cliente = novoAnon();
+    const s = await cliente.auth.setSession({
+      access_token: fragmento.get("access_token") ?? "",
+      refresh_token: fragmento.get("refresh_token") ?? "",
+    });
+    if (s.error || !s.data.session) throw s.error ?? new Error("o link não abriu a sessão");
+
+    // Sem a prova de senha, o aceite fica bloqueado.
+    const antes = await cliente.rpc("aceitar_convite", { p_convite_id: convite_id });
+    assertEquals(antes.error?.hint, "senha_pendente");
+
+    // A prova de senha revoga o token de recuperação anterior e libera o aceite.
+    const senha = await concluirSenha(
+      pedido(s.data.session.access_token, { senha: "senha-da-convidada-2" }),
+      depsSenha(dono.c),
+    );
+    assertEquals([senha.status, await senha.json()], [200, { ok: true }]);
+    const usarRec = await novoAnon().auth.verifyOtp({ token_hash: rec.data.properties.hashed_token, type: "recovery" });
+    assert(usarRec.error, "o token de recuperação anterior ao convite não vale mais");
+    const renovada = await cliente.auth.refreshSession();
+    if (renovada.error) throw renovada.error;
+    const aceite = await cliente.rpc("aceitar_convite", { p_convite_id: convite_id });
+    assertEquals(aceite.error, null, JSON.stringify(aceite.error));
+  },
+});
