@@ -63,7 +63,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
-select plan(123);
+select plan(124);
 
 create function pg_temp.conexao(p_nome text) returns text language sql as $$
   select format('host=%s port=%s dbname=%s user=postgres password=postgres application_name=%s',
@@ -918,7 +918,7 @@ select is(extensions.dblink_send_query('s2', $$select public.assumir_envio_convi
 select ok(pg_temp.s2_espera_s1(), 'AF: a tomada espera a trava do endereço');
 select pg_sleep(2.5);
 select extensions.dblink_exec('s1', 'commit');
-select pg_temp.resultado_s2();
+select is(pg_temp.resultado_s2(), 'ok', 'AF: a tomada termina sem erro');
 select is((select (liberado_em is not null)::text || '/' || (tentativa_em is not null)::text
              from public.convites_envios where id = 'e7d00000-0000-4000-8000-0000000003cd'),
   'true/false', 'AF: o convite venceu na espera: a reserva é liberada, sem tentativa (o Auth não é chamado)');
