@@ -3,12 +3,23 @@
 -- liberar_reservas_abandonadas_interna.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(12);
 
-insert into public.convites_envios (id, email, reservado_em, tentativa_em) values
-  ('e7f00000-0000-4000-8000-000000000001', 'velha@reserva.test', now() - interval '5 minutes', null),
-  ('e7f00000-0000-4000-8000-000000000002', 'nova@reserva.test', now(), null),
-  ('e7f00000-0000-4000-8000-000000000003', 'assumida@reserva.test', now() - interval '5 minutes', now() - interval '4 minutes');
+insert into public.academias (id, nome, slug, status) values
+  ('e7f00000-0000-4000-8000-00000000000a', 'Reservas', 'reservas-teste', 'ativa');
+insert into public.convites_equipe (id, academia_id, email, papel, expira_em, status) values
+  ('e7f00000-0000-4000-8000-0000000002c1', 'e7f00000-0000-4000-8000-00000000000a', 'velha@reserva.test', 'professor', now() + interval '7 days', 'pendente'),
+  ('e7f00000-0000-4000-8000-0000000002c2', 'e7f00000-0000-4000-8000-00000000000a', 'nova@reserva.test', 'professor', now() + interval '7 days', 'pendente'),
+  ('e7f00000-0000-4000-8000-0000000002c3', 'e7f00000-0000-4000-8000-00000000000a', 'assumida@reserva.test', 'professor', now() + interval '7 days', 'pendente'),
+  ('e7f00000-0000-4000-8000-0000000002c4', 'e7f00000-0000-4000-8000-00000000000a', 'cancelada@reserva.test', 'professor', now() + interval '7 days', 'cancelado'),
+  ('e7f00000-0000-4000-8000-0000000002c5', 'e7f00000-0000-4000-8000-00000000000a', 'vencida@reserva.test', 'professor', now() - interval '1 minute', 'pendente');
+insert into public.convites_envios (id, email, convite_id, reservado_em, tentativa_em) values
+  ('e7f00000-0000-4000-8000-000000000001', 'velha@reserva.test', 'e7f00000-0000-4000-8000-0000000002c1', now() - interval '5 minutes', null),
+  ('e7f00000-0000-4000-8000-000000000002', 'nova@reserva.test', 'e7f00000-0000-4000-8000-0000000002c2', now(), null),
+  ('e7f00000-0000-4000-8000-000000000003', 'assumida@reserva.test', 'e7f00000-0000-4000-8000-0000000002c3', now() - interval '5 minutes', now() - interval '4 minutes'),
+  ('e7f00000-0000-4000-8000-000000000004', 'cancelada@reserva.test', 'e7f00000-0000-4000-8000-0000000002c4', now(), null),
+  ('e7f00000-0000-4000-8000-000000000005', 'vencida@reserva.test', 'e7f00000-0000-4000-8000-0000000002c5', now(), null),
+  ('e7f00000-0000-4000-8000-000000000006', 'sem-convite@reserva.test', null, now(), null);
 
 select ok(not has_function_privilege('authenticated', 'public.assumir_envio_convite_interna(uuid)', 'EXECUTE')
           and not has_function_privilege('authenticated', 'public.liberar_reservas_abandonadas_interna(interval)', 'EXECUTE')
@@ -21,7 +32,7 @@ set local role service_role;
 select is(public.liberar_reservas_abandonadas_interna(), 1, 'libera só a reserva velha que nenhum worker assumiu');
 reset role;
 select is((select string_agg(email || '=' || (liberado_em is not null)::text, ',' order by email)
-             from public.convites_envios where email like '%@reserva.test'),
+             from public.convites_envios where email in ('velha@reserva.test', 'nova@reserva.test', 'assumida@reserva.test')),
   'assumida@reserva.test=false,nova@reserva.test=false,velha@reserva.test=true',
   'a reserva recente e a assumida (o e-mail pode ter saído) ficam');
 
@@ -29,10 +40,18 @@ set local role service_role;
 select is(public.assumir_envio_convite_interna('e7f00000-0000-4000-8000-000000000001'), false,
   'o worker atrasado não assume a reserva já liberada (e não envia)');
 select is(public.assumir_envio_convite_interna('e7f00000-0000-4000-8000-000000000002'), true,
-  'o worker assume a reserva em aberto antes de chamar o Auth');
+  'o worker assume a reserva em aberto de convite pendente antes de chamar o Auth');
 select is(public.assumir_envio_convite_interna('e7f00000-0000-4000-8000-000000000002'), false,
   'a mesma reserva não é assumida duas vezes');
+select is(public.assumir_envio_convite_interna('e7f00000-0000-4000-8000-000000000004')::text || '/'
+          || public.assumir_envio_convite_interna('e7f00000-0000-4000-8000-000000000005')::text || '/'
+          || public.assumir_envio_convite_interna('e7f00000-0000-4000-8000-000000000006')::text,
+  'false/false/false', 'convite cancelado, vencido ou apagado com a academia: o worker não envia');
 reset role;
+select is((select string_agg((liberado_em is not null and tentativa_em is null)::text, ',' order by email)
+             from public.convites_envios
+            where email in ('cancelada@reserva.test', 'vencida@reserva.test', 'sem-convite@reserva.test')),
+  'true,true,true', 'essas reservas são liberadas, sem tentativa (nenhum e-mail saiu)');
 update public.convites_envios set reservado_em = now() - interval '5 minutes'
  where id = 'e7f00000-0000-4000-8000-000000000002';
 set local role service_role;
@@ -41,6 +60,8 @@ select is(public.liberar_reservas_abandonadas_interna(), 0,
 select throws_ok($$select public.liberar_reservas_abandonadas_interna(interval '10 seconds')$$, 'P0001', null,
   'idade mínima de 1 minuto');
 reset role;
+select is((select status from public.convites_equipe where id = 'e7f00000-0000-4000-8000-0000000002c4'), 'cancelado',
+  'assumir não mexe no convite');
 
 select * from finish();
 rollback;

@@ -763,3 +763,53 @@ Deno.test({
     assertEquals(aceite.error, null, JSON.stringify(aceite.error));
   },
 });
+
+Deno.test({
+  name: "convite cancelado entre a criação e o envio: o worker não pede o link ao Auth e libera a reserva",
+  ignore: !ativo,
+  async fn() {
+    const dono = await prepararDono("cancela-dono");
+    const endereco = email("cancela");
+    const base = depsConvidar(dono.c, "http://127.0.0.1:3000");
+    let pendente: (() => Promise<void>) | null = null;
+    let pedidosAoAuth = 0;
+    const deps = {
+      ...base,
+      emSegundoPlano(tarefa: () => Promise<void>) {
+        pendente = tarefa; // o trabalho em segundo plano ainda não rodou
+        return Promise.resolve();
+      },
+      enviarLinkMagico(e: string, r: string) {
+        pedidosAoAuth++;
+        return base.enviarLinkMagico(e, r);
+      },
+      criarConta(e: string) {
+        pedidosAoAuth++;
+        return base.criarConta(e);
+      },
+    };
+    const r = await convidarMembro(
+      pedido(dono.token, { academia_id: dono.academiaId, email: endereco, papel: "professor" }),
+      deps,
+    );
+    const { convite_id } = await r.json();
+
+    // O dono cancela o convite antes de o worker rodar.
+    const clienteDono = createClient(url, anonKey, {
+      ...opcoes,
+      global: { headers: { Authorization: `Bearer ${dono.token}` } },
+    });
+    const cancela = await clienteDono.rpc("cancelar_convite", { p_convite_id: convite_id });
+    assertEquals(cancela.error, null, JSON.stringify(cancela.error));
+
+    await (pendente as unknown as () => Promise<void>)();
+    const reserva = await dono.c.servico.from("convites_envios").select("liberado_em, tentativa_em, enviado_em")
+      .eq("convite_id", convite_id);
+    assertEquals(reserva.data?.length, 1);
+    assert(reserva.data![0].liberado_em !== null && reserva.data![0].tentativa_em === null, "a reserva foi liberada");
+    // A conta nova é criada antes de assumir; o link não é pedido.
+    assertEquals(pedidosAoAuth, 1, "só a criação da conta; nenhum link pedido ao Auth");
+    await new Promise((ok) => setTimeout(ok, 1000));
+    assertEquals((await emailsPara(endereco)).length, 0, "nenhum e-mail saiu");
+  },
+});

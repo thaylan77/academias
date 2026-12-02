@@ -218,8 +218,14 @@ grant execute on function public.definir_senha_comprovada_interna(uuid, uuid, te
 -- seguro contra spam), como antes.
 alter table public.convites_envios add column tentativa_em timestamptz;
 
--- O worker assume a reserva logo antes de chamar o Auth. Devolve false se
--- ela já foi resolvida ou liberada como abandonada: aí o worker não envia.
+-- O worker assume a reserva logo antes de chamar o Auth. Devolve false (e o
+-- worker não envia) se ela já foi resolvida ou liberada como abandonada, ou se
+-- o convite dela perdeu a validade entre a criação e este passo: cancelado,
+-- respondido, vencido ou apagado com a academia. Nesse último caso a reserva
+-- é liberada aqui: nenhum e-mail saiu.
+--
+-- Travas na ordem de criar_convite_interna: o convite (for share, serializa
+-- com o cancelamento, que o trava for update), depois o endereço.
 create or replace function public.assumir_envio_convite_interna(p_envio_id uuid)
 returns boolean
 language plpgsql
@@ -227,14 +233,29 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_email text;
+  v_reserva public.convites_envios;
+  v_valido  boolean;
 begin
-  select v.email into v_email from public.convites_envios v where v.id = p_envio_id;
-  if v_email is null then
+  select v.* into v_reserva from public.convites_envios v where v.id = p_envio_id;
+  if v_reserva.id is null then
     return false;
   end if;
-  -- Mesma trava do endereço de criar_convite_interna.
-  perform pg_advisory_xact_lock(hashtextextended('convite_email:' || v_email, 0));
+
+  select c.status = 'pendente' and c.expira_em > clock_timestamp() into v_valido
+    from public.convites_equipe c where c.id = v_reserva.convite_id
+     for share;
+  perform pg_advisory_xact_lock(hashtextextended('convite_email:' || v_reserva.email, 0));
+
+  if not coalesce(v_valido, false) then
+    update public.convites_envios v
+       set liberado_em = clock_timestamp()
+     where v.id = p_envio_id
+       and v.enviado_em is null
+       and v.liberado_em is null
+       and v.tentativa_em is null;
+    return false;
+  end if;
+
   update public.convites_envios v
      set tentativa_em = clock_timestamp()
    where v.id = p_envio_id
