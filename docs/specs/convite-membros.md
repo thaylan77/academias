@@ -345,6 +345,12 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   próprio convite). O efeito não é exclusivo do convite: o endpoint é
   público, e qualquer pessoa já o provoca sem passar pela `convidar-membro`.
   Some quando o link sair por `generateLink` e um provedor próprio.
+- **Link mais recente vale** (decisão do dono do projeto na revisão do PR
+  84): quando o convite chega a uma conta que se cadastrou e ainda não
+  confirmou o e-mail, o Auth emite um link de confirmação novo, e o do
+  e-mail de cadastro deixa de valer, como em qualquer reenvio de
+  confirmação. O e-mail do convite, o mais recente, confirma a conta e leva a
+  `/painel/convites`.
 - A `concluir-senha` recebe `{ senha }` e só aceita token de sessão aberta
   por link (`amr` com `otp`, `magiclink`, `invite`, `recovery`,
   `email/signup` ou `email_change`, a mesma lista do aceite) e com `session_id`; senão, `convite_exige_link`.
