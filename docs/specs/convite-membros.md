@@ -305,6 +305,9 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
 
 **Contrato implementado** (`supabase/functions/`, PR 2):
 
+- Antes de qualquer chamada ao Auth (inclusive a criação da conta nova), o
+  worker confere a reserva e o convite (`conferir_envio_convite_interna`):
+  convite sem validade libera a reserva e nada é criado nem enviado.
 - A resposta sai logo depois de `criar_convite_interna`: a neutralização da
   conta, o envio e a resolução da reserva rodam depois dela
   (`EdgeRuntime.waitUntil`), para o tempo de resposta também não revelar a

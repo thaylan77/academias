@@ -153,6 +153,21 @@ async function processarEnvio(c: Criado, deps: DepsConvidar): Promise<void> {
   // convite que não entrega nada não mexe na credencial de ninguém).
   if (!c.enviar) return;
 
+  // Antes de qualquer chamada ao Auth: a reserva ainda em aberto e o convite
+  // ainda válido. Cancelado ou vencido nesse intervalo, a reserva é liberada
+  // e nada é criado nem enviado.
+  if (c.envio_id) {
+    const conferida = await deps.rpc("conferir_envio_convite_interna", { p_envio_id: c.envio_id });
+    if (conferida.error || conferida.data !== true) {
+      deps.log(
+        `convidar-membro: reserva ${c.envio_id} sem envio (código ${
+          conferida.error ? codigoDoErro(conferida.error) : "convite sem validade ou reserva resolvida"
+        })`,
+      );
+      return;
+    }
+  }
+
   // 1. A conta que vai receber o link. Endereço sem conta: a função cria a
   //    conta, sem senha e sem e-mail. Se alguém se cadastrou com o endereço
   //    entre a leitura de criar_convite_interna e aqui, o Auth recusa (e-mail

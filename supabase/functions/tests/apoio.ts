@@ -69,6 +69,10 @@ export function depsSimuladas(s: Simulado = {}) {
       if (nome === "registrar_tentativa_senha_interna" && !s.rpc?.[nome]) {
         return Promise.resolve({ data: "ok", error: null });
       }
+      // Padrão: a reserva e o convite continuam válidos.
+      if (nome === "conferir_envio_convite_interna" && !s.rpc?.[nome]) {
+        return Promise.resolve({ data: true, error: null });
+      }
       // Padrão: a reserva é assumida (o worker pode chamar o Auth).
       if (nome === "assumir_envio_convite_interna" && !s.rpc?.[nome]) {
         return Promise.resolve({ data: true, error: null });

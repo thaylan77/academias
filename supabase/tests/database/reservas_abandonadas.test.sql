@@ -3,7 +3,7 @@
 -- liberar_reservas_abandonadas_interna.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(12);
+select plan(14);
 
 insert into public.academias (id, nome, slug, status) values
   ('e7f00000-0000-4000-8000-00000000000a', 'Reservas', 'reservas-teste', 'ativa');
@@ -62,6 +62,24 @@ select throws_ok($$select public.liberar_reservas_abandonadas_interna(interval '
 reset role;
 select is((select status from public.convites_equipe where id = 'e7f00000-0000-4000-8000-0000000002c4'), 'cancelado',
   'assumir não mexe no convite');
+
+-- conferir_envio_convite_interna: a conferência antes de qualquer chamada ao
+-- Auth libera a reserva de convite sem validade e não assume a válida.
+insert into public.convites_equipe (id, academia_id, email, papel, expira_em, status, encerrado_em) values
+  ('e7f00000-0000-4000-8000-0000000002c6', 'e7f00000-0000-4000-8000-00000000000a', 'confere-cancelada@reserva.test', 'professor', now() + interval '7 days', 'cancelado', now()),
+  ('e7f00000-0000-4000-8000-0000000002c7', 'e7f00000-0000-4000-8000-00000000000a', 'confere-valida@reserva.test', 'professor', now() + interval '7 days', 'pendente', null);
+insert into public.convites_envios (id, email, convite_id, reservado_em) values
+  ('e7f00000-0000-4000-8000-000000000007', 'confere-cancelada@reserva.test', 'e7f00000-0000-4000-8000-0000000002c6', now()),
+  ('e7f00000-0000-4000-8000-000000000008', 'confere-valida@reserva.test', 'e7f00000-0000-4000-8000-0000000002c7', now());
+set local role service_role;
+select is(public.conferir_envio_convite_interna('e7f00000-0000-4000-8000-000000000007')::text || '/'
+          || public.conferir_envio_convite_interna('e7f00000-0000-4000-8000-000000000008')::text,
+  'false/true', 'a conferência recusa o convite cancelado e aceita o válido');
+reset role;
+select is((select string_agg(email || '=' || (liberado_em is not null)::text || '/' || (tentativa_em is not null)::text, ',' order by email)
+             from public.convites_envios where email like 'confere-%'),
+  'confere-cancelada@reserva.test=true/false,confere-valida@reserva.test=false/false',
+  'a reserva do cancelado é liberada; a do válido fica em aberto, sem ser assumida');
 
 select * from finish();
 rollback;

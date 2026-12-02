@@ -807,8 +807,8 @@ Deno.test({
       .eq("convite_id", convite_id);
     assertEquals(reserva.data?.length, 1);
     assert(reserva.data![0].liberado_em !== null && reserva.data![0].tentativa_em === null, "a reserva foi liberada");
-    // A conta nova é criada antes de assumir; o link não é pedido.
-    assertEquals(pedidosAoAuth, 1, "só a criação da conta; nenhum link pedido ao Auth");
+    // Cancelado antes de o worker começar: nenhuma chamada ao Auth.
+    assertEquals(pedidosAoAuth, 0, "nem conta criada nem link pedido ao Auth");
     await new Promise((ok) => setTimeout(ok, 1000));
     assertEquals((await emailsPara(endereco)).length, 0, "nenhum e-mail saiu");
   },

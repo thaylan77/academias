@@ -387,3 +387,21 @@ Deno.test("reserva confirmada antes da neutralização; exceção na neutraliza�
   assertEquals(s.de("rpc:neutralizar_conta_nao_confirmada_interna").length, 2);
   assert(s.logs.some((l) => l.includes("neutralização da conta falhou (código TypeError)")));
 });
+
+Deno.test("convite sem validade na conferência: nenhuma chamada ao Auth", async () => {
+  for (const conferir of [{ data: false }, { error: { code: "57014" } }]) {
+    const r = await chama({
+      rpc: { criar_convite_interna: criado("nenhuma"), conferir_envio_convite_interna: conferir },
+    });
+    assertEquals(r.corpo, { convite_id: CONVITE });
+    assertEquals(r.de("criarConta").length + r.de("enviarLinkMagico").length, 0);
+    assertEquals(r.de("rpc:assumir_envio_convite_interna").length, 0);
+  }
+});
+
+Deno.test("a conferência vem antes de criar a conta, e a tomada da reserva antes do link", async () => {
+  const r = await chama({ rpc: { criar_convite_interna: criado("nenhuma") } });
+  const n = r.nomes();
+  assert(n.indexOf("rpc:conferir_envio_convite_interna") < n.indexOf("criarConta"));
+  assert(n.indexOf("criarConta") < n.indexOf("rpc:assumir_envio_convite_interna"));
+});

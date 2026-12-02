@@ -361,3 +361,46 @@ $$;
 
 revoke execute on function public.registrar_tentativa_senha_interna(uuid, uuid, text) from public, anon, authenticated;
 grant execute on function public.registrar_tentativa_senha_interna(uuid, uuid, text) to service_role;
+
+-- Conferência antes de qualquer chamada ao Auth (revisão do Codex, PR 84):
+-- o worker só cria a conta nova se a reserva ainda estiver em aberto e o
+-- convite dela continuar pendente e no prazo. Convite cancelado, respondido,
+-- vencido ou apagado com a academia: libera a reserva e devolve false, e o
+-- worker não toca no Auth. Não assume a reserva (isso continua logo antes do
+-- link, em assumir_envio_convite_interna, que confere de novo).
+create or replace function public.conferir_envio_convite_interna(p_envio_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_reserva public.convites_envios;
+  v_valido  boolean;
+begin
+  select v.* into v_reserva from public.convites_envios v where v.id = p_envio_id;
+  if v_reserva.id is null then
+    return false;
+  end if;
+  select c.status = 'pendente' and c.expira_em > clock_timestamp() into v_valido
+    from public.convites_equipe c where c.id = v_reserva.convite_id
+     for share;
+  perform pg_advisory_xact_lock(hashtextextended('convite_email:' || v_reserva.email, 0));
+
+  if not coalesce(v_valido, false) then
+    update public.convites_envios v
+       set liberado_em = clock_timestamp()
+     where v.id = p_envio_id
+       and v.enviado_em is null
+       and v.liberado_em is null
+       and v.tentativa_em is null;
+    return false;
+  end if;
+  return exists (select 1 from public.convites_envios v
+                  where v.id = p_envio_id
+                    and v.enviado_em is null and v.liberado_em is null and v.tentativa_em is null);
+end
+$$;
+
+revoke execute on function public.conferir_envio_convite_interna(uuid) from public, anon, authenticated;
+grant execute on function public.conferir_envio_convite_interna(uuid) to service_role;
