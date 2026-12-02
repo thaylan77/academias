@@ -605,6 +605,9 @@ isOneToOne: false
 "checkin_token_da_janela":
 { Args: { "p_janela": number,"p_turma_id": string }; Returns: string
                            },
+"conferir_envio_convite_interna":
+{ Args: { "p_envio_id": string }; Returns: boolean
+                           },
 "confirmar_envio_convite_interna":
 { Args: { "p_envio_id": string }; Returns: undefined
                            },
