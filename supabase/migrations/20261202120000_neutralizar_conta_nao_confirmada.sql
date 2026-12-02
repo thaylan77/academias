@@ -1,17 +1,22 @@
 -- Convite de membros (docs/specs/convite-membros.md, 4.4): conta com o
 -- e-mail do convidado que nunca foi confirmada. Quem a criou pode não ser o
--- dono do e-mail; a senha dela cai, as sessões e os tokens de uso único
--- dela também, e a conta fica marcada para definir senha.
+-- dono do e-mail. A Edge Function convidar-membro chama esta função só
+-- depois de o Auth aceitar o link do convite (que já limpa a senha da conta
+-- não confirmada ao ser emitido).
 --
--- Feito no banco, com a conta travada e só se o e-mail continuar não
--- confirmado: o dono legítimo que confirmou o cadastro entre a criação do
--- convite e este passo não perde a senha. A Edge Function convidar-membro
--- chama logo depois de criar_convite_interna devolver conta = nao_confirmada.
---
--- Idempotente: a primeira neutralização guarda em app_metadata o hash da
--- senha que ela gravou. Enquanto a senha continuar essa (ninguém trocou), uma
--- nova chamada não mexe em nada, e o link enviado depois da primeira (por
--- esta ou por outra academia) continua valendo.
+-- Com a conta travada e só se o e-mail continuar não confirmado (quem
+-- confirmou o cadastro no meio-tempo não é tocado):
+--   * as credenciais sensíveis caem sempre: sessões, tokens de recuperação,
+--     de troca de e-mail e de reautenticação, e os de uso único desses tipos;
+--   * o link de confirmação fica (foi para o próprio endereço, e confirmar
+--     a conta não devolve senha nenhuma);
+--   * uma senha que ainda exista (de quem criou a conta) é trocada por uma
+--     aleatória que ninguém recebe, e o hash dela fica em
+--     app_metadata.neutralizada: enquanto continuar essa, uma nova chamada
+--     não troca a senha de novo. Sem senha (já limpa pelo Auth), nada a
+--     trocar;
+--   * a conta fica marcada para definir senha, se a senha nova ainda não
+--     foi gravada pela concluir-senha.
 
 create or replace function public.neutralizar_conta_nao_confirmada_interna(p_user_id uuid)
 returns boolean
@@ -25,53 +30,35 @@ declare
   v_meta       jsonb;
   v_nova       text;
 begin
-  select u.email_confirmed_at, u.encrypted_password, u.raw_app_meta_data
+  select u.email_confirmed_at, u.encrypted_password, coalesce(u.raw_app_meta_data, '{}'::jsonb)
     into v_confirmada, v_hash, v_meta
     from auth.users u where u.id = p_user_id for update;
   if not found or v_confirmada is not null then
     return false;
   end if;
 
-  -- Sem senha, não há credencial de quem criou a conta para derrubar: é a
-  -- conta criada agora pelo convite do Auth (o link do convite está nos
-  -- tokens dela) ou uma cuja senha o Auth limpou ao emitir o link de
-  -- confirmação. Os tokens são o link já entregue por alguma academia e não
-  -- podem cair pelo convite de outra: só marca definir_senha (se a senha
-  -- nova ainda não foi gravada).
-  if coalesce(v_hash, '') = '' then
-    update auth.users u
-       set raw_app_meta_data = coalesce(u.raw_app_meta_data, '{}'::jsonb) || jsonb_build_object('definir_senha', true)
-     where u.id = p_user_id
-       and not (coalesce(u.raw_app_meta_data, '{}'::jsonb) ? 'senha_comprovada');
-    -- Sessões não fazem parte do link; uma conta não confirmada não deveria
-    -- ter nenhuma, e se tiver, cai.
-    delete from auth.sessions s where s.user_id = p_user_id;
-    return true;
+  -- A senha de quem criou a conta, se ainda houver uma que não seja a que
+  -- esta função já gravou.
+  if coalesce(v_hash, '') <> '' and coalesce(v_meta ->> 'neutralizada', '') <> md5(v_hash) then
+    v_nova := extensions.crypt(encode(extensions.gen_random_bytes(32), 'hex'), extensions.gen_salt('bf', 10));
+    v_meta := (v_meta || jsonb_build_object('neutralizada', md5(v_nova)))
+                - 'senha_comprovada' - 'senha_redefinida_em' - 'senha_redefinida_sessao';
+    update auth.users u set encrypted_password = v_nova where u.id = p_user_id;
   end if;
 
-  -- Já neutralizada e intacta (ninguém trocou a senha aleatória): nada a
-  -- fazer, e o link emitido depois continua valendo. Uma senha diferente
-  -- neutraliza de novo.
-  if v_meta ->> 'neutralizada' = md5(v_hash) then
-    return true;
+  if not (v_meta ? 'senha_comprovada') then
+    v_meta := v_meta || jsonb_build_object('definir_senha', true);
   end if;
 
-  v_nova := extensions.crypt(encode(extensions.gen_random_bytes(32), 'hex'), extensions.gen_salt('bf', 10));
   update auth.users u
-     set encrypted_password = v_nova,
-         recovery_token = '',
+     set recovery_token = '',
          recovery_sent_at = null,
          reauthentication_token = '',
          email_change_token_new = '',
          email_change_token_current = '',
-         raw_app_meta_data = (coalesce(u.raw_app_meta_data, '{}'::jsonb)
-           || jsonb_build_object('definir_senha', true, 'neutralizada', md5(v_nova)))
-           - 'senha_comprovada' - 'senha_redefinida_em' - 'senha_redefinida_sessao'
+         raw_app_meta_data = v_meta
    where u.id = p_user_id;
   delete from auth.sessions s where s.user_id = p_user_id;
-  -- O link de confirmação do cadastro foi para o próprio endereço (o dono
-  -- dele é quem o abre) e fica: confirmar a conta não devolve a senha
-  -- derrubada aqui. Os demais tokens de uso único caem.
   delete from auth.one_time_tokens o
    where o.user_id = p_user_id
      and o.token_type::text <> 'confirmation_token';

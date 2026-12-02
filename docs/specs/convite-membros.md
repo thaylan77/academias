@@ -232,9 +232,10 @@ A entrada é `{ academia_id, email, papel }`, com o JWT de quem convida.
      Um convite que não entrega e-mail (envio suprimido, reserva liberada,
      recusa do Auth) não mexe na conta, que é de todas as academias: a senha
      de um cadastro legítimo fica (revisão do Codex no PR 84). A
-     neutralização é idempotente (guarda em `app_metadata.neutralizada` o
-     hash da senha que gravou) e, numa conta sem senha, só marca
-     `definir_senha`;
+     neutralização sempre revoga as sessões e os tokens sensíveis; a senha
+     só é trocada quando ainda existe uma que não seja a que ela mesma gravou
+     (hash em `app_metadata.neutralizada`), e numa conta sem senha (já limpa
+     pelo Auth) não há senha a trocar;
    - `confirmada`: manda o link mágico (`signInWithOtp`,
      `shouldCreateUser: false`).
 
