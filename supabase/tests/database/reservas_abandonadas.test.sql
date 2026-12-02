@@ -7,12 +7,12 @@ select plan(12);
 
 insert into public.academias (id, nome, slug, status) values
   ('e7f00000-0000-4000-8000-00000000000a', 'Reservas', 'reservas-teste', 'ativa');
-insert into public.convites_equipe (id, academia_id, email, papel, expira_em, status) values
-  ('e7f00000-0000-4000-8000-0000000002c1', 'e7f00000-0000-4000-8000-00000000000a', 'velha@reserva.test', 'professor', now() + interval '7 days', 'pendente'),
-  ('e7f00000-0000-4000-8000-0000000002c2', 'e7f00000-0000-4000-8000-00000000000a', 'nova@reserva.test', 'professor', now() + interval '7 days', 'pendente'),
-  ('e7f00000-0000-4000-8000-0000000002c3', 'e7f00000-0000-4000-8000-00000000000a', 'assumida@reserva.test', 'professor', now() + interval '7 days', 'pendente'),
-  ('e7f00000-0000-4000-8000-0000000002c4', 'e7f00000-0000-4000-8000-00000000000a', 'cancelada@reserva.test', 'professor', now() + interval '7 days', 'cancelado'),
-  ('e7f00000-0000-4000-8000-0000000002c5', 'e7f00000-0000-4000-8000-00000000000a', 'vencida@reserva.test', 'professor', now() - interval '1 minute', 'pendente');
+insert into public.convites_equipe (id, academia_id, email, papel, expira_em, status, encerrado_em) values
+  ('e7f00000-0000-4000-8000-0000000002c1', 'e7f00000-0000-4000-8000-00000000000a', 'velha@reserva.test', 'professor', now() + interval '7 days', 'pendente', null),
+  ('e7f00000-0000-4000-8000-0000000002c2', 'e7f00000-0000-4000-8000-00000000000a', 'nova@reserva.test', 'professor', now() + interval '7 days', 'pendente', null),
+  ('e7f00000-0000-4000-8000-0000000002c3', 'e7f00000-0000-4000-8000-00000000000a', 'assumida@reserva.test', 'professor', now() + interval '7 days', 'pendente', null),
+  ('e7f00000-0000-4000-8000-0000000002c4', 'e7f00000-0000-4000-8000-00000000000a', 'cancelada@reserva.test', 'professor', now() + interval '7 days', 'cancelado', now()),
+  ('e7f00000-0000-4000-8000-0000000002c5', 'e7f00000-0000-4000-8000-00000000000a', 'vencida@reserva.test', 'professor', now() - interval '1 minute', 'pendente', null);
 insert into public.convites_envios (id, email, convite_id, reservado_em, tentativa_em) values
   ('e7f00000-0000-4000-8000-000000000001', 'velha@reserva.test', 'e7f00000-0000-4000-8000-0000000002c1', now() - interval '5 minutes', null),
   ('e7f00000-0000-4000-8000-000000000002', 'nova@reserva.test', 'e7f00000-0000-4000-8000-0000000002c2', now(), null),
