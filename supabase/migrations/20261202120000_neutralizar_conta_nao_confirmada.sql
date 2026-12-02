@@ -234,6 +234,8 @@ set search_path = ''
 as $$
 declare
   v_reserva public.convites_envios;
+  v_status  text;
+  v_expira  timestamptz;
   v_valido  boolean;
 begin
   select v.* into v_reserva from public.convites_envios v where v.id = p_envio_id;
@@ -241,10 +243,13 @@ begin
     return false;
   end if;
 
-  select c.status = 'pendente' and c.expira_em > clock_timestamp() into v_valido
+  select c.status, c.expira_em into v_status, v_expira
     from public.convites_equipe c where c.id = v_reserva.convite_id
      for share;
   perform pg_advisory_xact_lock(hashtextextended('convite_email:' || v_reserva.email, 0));
+  -- O prazo com o relógio depois das esperas: o convite pode vencer enquanto
+  -- esta chamada espera a trava do endereço.
+  v_valido := v_status = 'pendente' and v_expira > clock_timestamp();
 
   if not coalesce(v_valido, false) then
     update public.convites_envios v
@@ -376,16 +381,21 @@ set search_path = ''
 as $$
 declare
   v_reserva public.convites_envios;
+  v_status  text;
+  v_expira  timestamptz;
   v_valido  boolean;
 begin
   select v.* into v_reserva from public.convites_envios v where v.id = p_envio_id;
   if v_reserva.id is null then
     return false;
   end if;
-  select c.status = 'pendente' and c.expira_em > clock_timestamp() into v_valido
+  select c.status, c.expira_em into v_status, v_expira
     from public.convites_equipe c where c.id = v_reserva.convite_id
      for share;
   perform pg_advisory_xact_lock(hashtextextended('convite_email:' || v_reserva.email, 0));
+  -- O prazo com o relógio depois das esperas: o convite pode vencer enquanto
+  -- esta chamada espera a trava do endereço.
+  v_valido := v_status = 'pendente' and v_expira > clock_timestamp();
 
   if not coalesce(v_valido, false) then
     update public.convites_envios v
