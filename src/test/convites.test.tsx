@@ -463,4 +463,22 @@ describe("Painel: /painel/convites", () => {
     expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
     expect(pendente).toHaveBeenCalledTimes(1);
   });
+
+  it("recarga herdada que falha antes de a tela carregar: mostra o erro e o Tentar de novo, que confere a senha", async () => {
+    let primeira!: (v: { sessao: true; definirSenha: boolean }) => void;
+    vi.spyOn(lib, "situacaoDaConta")
+      .mockImplementationOnce(() => new Promise((r) => (primeira = r)))
+      .mockRejectedValueOnce(new Error("rede"))
+      .mockResolvedValue({ sessao: true, definirSenha: true });
+    const pendente = vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()}
+      gravacaoAnterior={Promise.resolve(null)} />);
+
+    expect(await screen.findByText(/Não foi possível carregar os seus convites/)).toBeInTheDocument();
+    primeira({ sessao: true, definirSenha: true });
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(pendente).toHaveBeenCalled();
+  });
 });

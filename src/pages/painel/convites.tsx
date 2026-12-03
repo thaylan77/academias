@@ -170,10 +170,11 @@ export const ConvitesTela: React.FC<{
       else if (senha === "gravada") setPendente((p) => p ?? { tipo: "senha" });
     } catch {
       if (minha !== geracao.current) return;
+      // Só mantém a tela que já estava carregada; ainda carregando (a recarga
+      // herdada invalidou a primeira carga), mostra o erro e o "Tentar de novo".
+      setEstado((e) => (manterSeFalhar && e.fase === "pronto" ? e : { fase: "erro" }));
       if (manterSeFalhar) {
         setAviso({ linha: "geral", tipo: "erro", texto: "Não foi possível atualizar a lista. Recarregue a página." });
-      } else {
-        setEstado({ fase: "erro" });
       }
     }
   }, []);

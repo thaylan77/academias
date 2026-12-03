@@ -963,4 +963,44 @@ describe("Painel da equipe: convites", () => {
     expect(link).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
   });
+
+  it("recarregada com a senha desta sessão sem resposta: o painel não abre e só oferece o link novo", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Receber um link novo" })).toBeInTheDocument();
+    expect(listar).not.toHaveBeenCalled();
+  });
+
+  it("recarregada em /painel/convites com a senha sem resposta: Voltar ao painel (com outra academia) não abre o painel", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+    await screen.findByText(/A conexão caiu ao salvar a senha/);
+
+    voltarPara("/painel/alpha");
+    expect(await screen.findByText(/Peça um link novo/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Receber um link novo" })).toBeInTheDocument();
+    expect(listar).not.toHaveBeenCalled();
+  });
+
+  it("recarregada com a senha sem resposta já gravada: renova antes de abrir; sem renovar, pede para atualizar", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("gravada");
+    const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValueOnce(false).mockResolvedValue(true);
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    expect(await screen.findByText(/A senha foi salva, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
+    expect(listar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar a sessão" }));
+    await waitFor(() => expect(listar).toHaveBeenCalled());
+    expect(renovar).toHaveBeenCalledTimes(3);
+  });
 });

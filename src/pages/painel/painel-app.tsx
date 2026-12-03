@@ -18,7 +18,7 @@ import {
   sairDoPainel,
   usuarioDaSessao,
 } from "../../lib/painel";
-import { avisoDoLinkNovo, enviarLinkNovo, listarMeusConvites } from "../../lib/convites";
+import { avisoDoLinkNovo, enviarLinkNovo, listarMeusConvites, renovarSessao, senhaSemResposta } from "../../lib/convites";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -127,10 +127,20 @@ export const PainelApp: React.FC = () => {
   const estavaEmConvites = useRef(emConvites);
 
   // `alvo`: academia a abrir quando a carga terminar (a do convite recém-aceito).
+  // Antes das academias, a senha desta sessão que ficou sem resposta (marca no
+  // navegador, que sobrevive à recarga): incerta, o painel não abre e só
+  // oferece o link novo; gravada, renova antes de ler.
   const carregar = useCallback((alvo?: string) => {
     const minha = ++geracao.current;
-    return listarMinhasAcademias()
-      .then(async (academias): Promise<Estado> => {
+    return senhaSemResposta()
+      .then(async (senha): Promise<Estado | null> => {
+        if (senha === "incerta") return { fase: "sessao_pendente", incerto: true };
+        if (senha === "gravada" && !(await renovarSessao().catch(() => false))) return { fase: "sessao_pendente" };
+        return null;
+      })
+      .then(async (pendente): Promise<Estado> => {
+        if (pendente) return pendente;
+        const academias = await listarMinhasAcademias();
         if (academias.length) return { fase: "pronto", academias };
         return (await usuarioDaSessao()) ? { fase: "sem_equipe" } : { fase: "login" };
       })
