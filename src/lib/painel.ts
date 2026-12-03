@@ -24,7 +24,7 @@ export interface AcademiaDoMembro {
 
 const FUSO_PADRAO = "America/Fortaleza";
 
-export type SecaoPainel = "inicio" | "alunos" | "turmas" | "matriculas" | "cobrancas" | "graduacoes";
+export type SecaoPainel = "inicio" | "alunos" | "turmas" | "matriculas" | "cobrancas" | "graduacoes" | "equipe";
 
 export interface ItemMenu {
   secao: SecaoPainel;
@@ -41,6 +41,7 @@ const MENU: Array<ItemMenu & { papeis: PapelPainel[] }> = [
   { secao: "matriculas", rotulo: "Matrículas", papeis: ["dono", "admin", "recepcao"] },
   { secao: "cobrancas", rotulo: "Cobranças", papeis: ["dono", "admin", "recepcao"] },
   { secao: "graduacoes", rotulo: "Graduações", papeis: ["dono", "admin", "professor", "recepcao"] },
+  { secao: "equipe", rotulo: "Equipe", papeis: ["dono", "admin"] },
 ];
 
 export function itensDoMenu(papel: PapelPainel): ItemMenu[] {
@@ -140,7 +141,8 @@ function mensagemDeFalhaNoLogin(erro: { status?: number; code?: string }): strin
 }
 
 const MSG_FALHA_AO_CARREGAR = "Não foi possível carregar suas academias. Verifique a conexão e tente de novo.";
-const MSG_SEM_VINCULO = "Este login não faz parte da equipe de nenhuma academia.";
+const MSG_SEM_VINCULO =
+  "Este login não faz parte da equipe de nenhuma academia. Se você recebeu um convite, abra o link que chegou no seu e-mail.";
 const MSG_SESSAO_MUDOU = "A sessão deste navegador mudou em outra aba. Entre de novo.";
 
 /**
@@ -251,6 +253,18 @@ export function observarSessao(aoMudar: (usuarioId: string | null) => void): () 
   return () => data.subscription.unsubscribe();
 }
 
+/**
+ * Id do login da sessão guardada neste navegador, sem ir à rede, ou `null`.
+ * Serve para a tela distinguir "sem sessão" de "sessão sem academia" e para
+ * marcar o próprio usuário na lista da equipe; quem protege é o RLS.
+ */
+export async function usuarioDaSessao(): Promise<string | null> {
+  if (!supabase) return import.meta.env.DEV && sessaoDemo ? "demo" : null;
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  return data.session?.user.id ?? null;
+}
+
 // ------------------------------------------------------------------ escolha da academia
 
 const CHAVE_ESCOLHA = "honorteam.painel.academia";
@@ -305,8 +319,19 @@ export interface CaminhoPainel {
   item: string | null;
 }
 
-const SECOES: SecaoPainel[] = ["inicio", "alunos", "turmas", "matriculas", "cobrancas", "graduacoes"];
+const SECOES: SecaoPainel[] = ["inicio", "alunos", "turmas", "matriculas", "cobrancas", "graduacoes", "equipe"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `/painel/convites`: os convites do login, fora de qualquer academia. O slug
+ * `convites` é reservado no banco (academias_slug_nao_reservado).
+ */
+export const CAMINHO_CONVITES = "/painel/convites";
+
+export function ehCaminhoDeConvites(pathname: string): boolean {
+  const partes = pathname.split("/").filter(Boolean);
+  return partes[0] === "painel" && partes[1] === "convites" && partes.length === 2;
+}
 
 /** Lê `/painel`, `/painel/<slug>`, `/painel/<slug>/<seção>` e `/painel/<slug>/<seção>/<id ou novo>`. */
 export function lerCaminhoPainel(pathname: string): CaminhoPainel {

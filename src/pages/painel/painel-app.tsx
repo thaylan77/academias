@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AcademiaDoMembro,
+  CAMINHO_CONVITES,
   ResultadoEntrada,
   SecaoPainel,
   caminhoPainel,
+  ehCaminhoDeConvites,
   entrarNoPainel,
   escolherAcademia,
   guardarAcademia,
@@ -14,7 +16,9 @@ import {
   observarSessao,
   papelPodeVer,
   sairDoPainel,
+  usuarioDaSessao,
 } from "../../lib/painel";
+import { listarMeusConvites } from "../../lib/convites";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -27,6 +31,8 @@ import { TurmasSecao } from "./turmas";
 import { CobrancasSecao } from "./cobrancas";
 import { MatriculasSecao } from "./matriculas";
 import { GraduacoesSecao } from "./graduacoes";
+import { EquipeSecao } from "./equipe";
+import { ConvitesTela } from "./convites";
 import { PainelContexto, PainelContextoValor } from "./contexto";
 
 const ROTULO_PAPEL: Record<AcademiaDoMembro["papel"], string> = {
@@ -70,6 +76,9 @@ type Estado =
   // (rede, Auth fora do ar): nada de dados, nem de formulário fingindo que saiu.
   | { fase: "falha_ao_carregar" }
   | { fase: "falha_ao_sair" }
+  // Há sessão, mas o login não é da equipe de nenhuma academia: quem chegou
+  // por um convite e ainda não aceitou, ou quem foi desativado.
+  | { fase: "sem_equipe" }
   | { fase: "pronto"; academias: AcademiaDoMembro[] };
 
 export const PainelApp: React.FC = () => {
@@ -83,18 +92,55 @@ export const PainelApp: React.FC = () => {
   // dele é da própria tentativa, não de outra aba.
   const publicando = useRef<string | null>(null);
 
+  // Número de convites pendentes do login, para o link no cabeçalho.
+  const [convitesPendentes, setConvitesPendentes] = useState(0);
+  // Academia a abrir quando a carga terminar (a do convite recém-aceito).
+  const destino = useRef<string | null>(null);
+
   const carregar = useCallback(() => {
     const minha = ++geracao.current;
     listarMinhasAcademias()
-      .then((academias) => {
+      .then(async (academias): Promise<Estado> => {
+        if (academias.length) return { fase: "pronto", academias };
+        return (await usuarioDaSessao()) ? { fase: "sem_equipe" } : { fase: "login" };
+      })
+      .then((novo) => {
         if (minha !== geracao.current) return;
-        setEstado(academias.length ? { fase: "pronto", academias } : { fase: "login" });
+        const alvo = destino.current;
+        destino.current = null;
+        const aceita = alvo && novo.fase === "pronto" ? novo.academias.find((a) => a.academia_id === alvo) : undefined;
+        if (aceita) {
+          guardarAcademia(aceita.slug);
+          navegar(caminhoPainel(aceita.slug));
+        } else if (alvo) {
+          navegar("/painel");
+        }
+        setEstado(novo);
       })
       .catch(() => {
         if (minha !== geracao.current) return;
         setEstado({ fase: "falha_ao_carregar" });
       });
-  }, []);
+  }, [navegar]);
+
+  // Convites pendentes do login: só um aviso no cabeçalho, e falha não atrapalha.
+  useEffect(() => {
+    if (estado.fase !== "pronto" && estado.fase !== "sem_equipe") {
+      setConvitesPendentes(0);
+      return;
+    }
+    let vale = true;
+    listarMeusConvites()
+      .then((lista) => {
+        if (vale) setConvitesPendentes(lista.length);
+      })
+      .catch(() => {
+        if (vale) setConvitesPendentes(0);
+      });
+    return () => {
+      vale = false;
+    };
+  }, [estado]);
 
   useEffect(() => {
     carregar();
@@ -232,6 +278,37 @@ export const PainelApp: React.FC = () => {
     );
   }
 
+  if (ehCaminhoDeConvites(caminho)) {
+    return (
+      <Moldura aoSair={estado.fase === "login" ? undefined : sair}>
+        <ConvitesTela
+          aoIrParaPainel={() => navegar("/painel")}
+          aoAceitar={(academiaId) => {
+            destino.current = academiaId;
+            setEstado({ fase: "carregando" });
+            carregar();
+          }}
+        />
+      </Moldura>
+    );
+  }
+
+  if (estado.fase === "sem_equipe") {
+    return (
+      <Moldura aoSair={sair} convites={convitesPendentes} aoAbrirConvites={() => navegar(CAMINHO_CONVITES)}>
+        <div className="max-w-xl">
+          <h1 className="text-2xl font-extrabold text-white">Você ainda não faz parte de nenhuma equipe</h1>
+          <p className="mt-3 text-sm text-zinc-300">
+            Quando uma academia convidar você, o convite chega por e-mail e aparece em Seus convites.
+          </p>
+          <Button className="mt-6" variant="outline" onClick={() => navegar(CAMINHO_CONVITES)}>
+            Ver seus convites
+          </Button>
+        </div>
+      </Moldura>
+    );
+  }
+
   if (estado.fase === "login") {
     return (
       <LoginPainel entrar={entrar} />
@@ -280,7 +357,7 @@ export const PainelApp: React.FC = () => {
 
   return (
     <PainelContexto.Provider value={contexto}>
-      <Moldura aoSair={sair}>
+      <Moldura aoSair={sair} convites={convitesPendentes} aoAbrirConvites={() => navegar(CAMINHO_CONVITES)}>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h1 className="text-2xl font-extrabold text-white">{academia.nome}</h1>
@@ -348,6 +425,8 @@ export const PainelApp: React.FC = () => {
               <CobrancasSecao key={academia.academia_id} />
             ) : secaoVisivel === "graduacoes" ? (
               <GraduacoesSecao key={academia.academia_id} />
+            ) : secaoVisivel === "equipe" ? (
+              <EquipeSecao key={academia.academia_id} />
             ) : (
               <SecaoEmConstrucao secao={secaoVisivel} />
             )}
@@ -358,16 +437,39 @@ export const PainelApp: React.FC = () => {
   );
 };
 
-const Moldura: React.FC<{ aoSair: () => void; children: React.ReactNode }> = ({ aoSair, children }) => (
+const Moldura: React.FC<{
+  // Sem `aoSair`: não há sessão para encerrar (tela de convites sem login).
+  aoSair?: () => void;
+  convites?: number;
+  aoAbrirConvites?: () => void;
+  children: React.ReactNode;
+}> = ({ aoSair, convites = 0, aoAbrirConvites, children }) => (
   <div className="min-h-screen bg-zinc-950 text-zinc-100">
     <header className="border-b border-zinc-800">
       <div className="container mx-auto px-4 h-14 flex items-center justify-between">
         <span className="flex items-center gap-2 font-extrabold text-white">
           <Shield className="w-5 h-5 text-red-500" /> HONOR TEAM <Badge variant="secondary">Painel</Badge>
         </span>
-        <Button variant="ghost" size="sm" onClick={aoSair}>
-          <LogOut className="w-4 h-4 mr-1.5" /> Sair
-        </Button>
+        <span className="flex items-center gap-2">
+          {convites > 0 && aoAbrirConvites && (
+            <a
+              href={CAMINHO_CONVITES}
+              onClick={(e) => {
+                if (!ehCliqueSimples(e)) return;
+                e.preventDefault();
+                aoAbrirConvites();
+              }}
+              className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+            >
+              Convites ({convites})
+            </a>
+          )}
+          {aoSair && (
+            <Button variant="ghost" size="sm" onClick={aoSair}>
+              <LogOut className="w-4 h-4 mr-1.5" /> Sair
+            </Button>
+          )}
+        </span>
       </div>
     </header>
     <main className="container mx-auto px-4 py-8">{children}</main>

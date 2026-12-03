@@ -438,6 +438,32 @@ manualmente, pelo SQL do projeto.
 `convites` precisa entrar na lista de segmentos que o painel reconhece. Não
 é slug de academia, porque fica dentro de `/painel`.
 
+Implementado na issue #102:
+
+- **Equipe** é um quadro agrupado por papel (Dono, Administração,
+  Professores, Recepção, Totem quando houver, e Fora da equipe para
+  inativos e convites vencidos ou sem efeito). O convite pendente aparece no
+  grupo do papel dele. "+ Convidar <papel>" fica no fim de cada grupo e abre
+  o e-mail na própria linha. O totem aparece só para consulta. Academia
+  suspensa mostra o quadro sem nenhuma ação. Reenviar e "Convidar de novo"
+  chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
+  pendente).
+- **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
+  quer você na equipe como <papel>"). Com `app_metadata.definir_senha`, a
+  senha vem como etapa 1 (pela `concluir-senha`) e o aceite fica desligado
+  até ela ser salva. `senha_pendente` no aceite traz a etapa de volta.
+  Depois da senha e do aceite, o front renova a sessão (marco
+  `vale_a_partir`). Após o aceite, o painel abre na academia aceita. Sem
+  sessão, a tela pede o link do e-mail e não oferece login com senha
+  (`convite_exige_link`).
+- Login com sessão e sem academia vê "Você ainda não faz parte de nenhuma
+  equipe", com o link para os convites. Antes, essa pessoa voltava ao
+  formulário de login. O cabeçalho mostra "Convites (n)" quando há
+  pendentes.
+- O slug `convites` foi reservado (migration `slug_reservado_convites`,
+  check `academias_slug_nao_reservado`). Sem isso, uma academia com esse
+  slug teria o painel engolido pela tela dos convites.
+
 ## 6. Testes obrigatórios
 
 **pgTAP com 2 academias.** As corridas usam conexões separadas por

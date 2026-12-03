@@ -197,7 +197,7 @@ Plano, status e slug da academia só mudam via `service_role` (billing do SaaS).
 
 | Nome                                   | Quem chama   | Faz                                                        |
 |----------------------------------------|--------------|------------------------------------------------------------|
-| `criar_academia(nome, slug)`           | logado       | onboarding: cria academia em trial e vira dono; recusa slug reservado (`painel`, `portal`, `api`, `admin`, `entrar`, `assets`) |
+| `criar_academia(nome, slug)`           | logado       | onboarding: cria academia em trial e vira dono; recusa slug reservado (`painel`, `portal`, `api`, `admin`, `entrar`, `assets`, `convites`) |
 | `academia_publica(slug)`               | anon         | dados públicos para a página de matrícula                  |
 | `matricula_online(slug, dados)`        | anon         | cria aluno + matrícula `pendente` (recepção aprova)        |
 | `vincular_meu_cadastro_aluno()`        | logado       | liga login (e-mail confirmado) aos alunos ativos           |
@@ -368,8 +368,6 @@ Conta como **código que roda**:
 
 - Matrícula online atrás de Edge Function com captcha (Cloudflare Turnstile);
   depois revogar `matricula_online` de `anon`.
-- Convite de membros: telas Equipe e `/painel/convites` (banco e Edge
-  Functions prontos).
 - Financeiro: Edge Functions do gateway e do webhook e emissão automática
   das cobranças geradas pelo job diário (spec em `docs/specs/financeiro-gateway-webhook.md`;
   funções `*_interna` e `gateway_*` são só para `service_role`).

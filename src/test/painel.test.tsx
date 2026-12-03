@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { PainelApp } from "../pages/painel/painel-app";
 import * as painel from "../lib/painel";
+import * as convites from "../lib/convites";
+import * as equipe from "../lib/equipe";
 import { AcademiaDoMembro } from "../lib/painel";
 
 const A: AcademiaDoMembro = { academia_id: "a", nome: "Academia Alpha", slug: "alpha", papel: "dono", ativa: true, fuso: "America/Fortaleza" };
@@ -420,5 +422,103 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
     expect(sair).toHaveBeenCalled();
     expect(localStorage.getItem("honorteam.painel.academia")).toBeNull();
     expect(window.location.pathname).toBe("/painel");
+  });
+});
+
+describe("Painel da equipe: convites", () => {
+  const CONVITE: convites.MeuConvite = {
+    convite_id: "c1", academia_id: "a", academia_nome: "Academia Alpha", papel: "professor", expira_em: "2026-12-09T15:00:00Z",
+  };
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+    abrir("/painel");
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([]);
+  });
+
+  it("login sem academia não cai no formulário: mostra o aviso e leva aos convites", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+    vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("user-novo");
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    render(<PainelApp />);
+
+    expect(await screen.findByRole("heading", { name: "Você ainda não faz parte de nenhuma equipe" })).toBeInTheDocument();
+    expect(screen.queryByText("Painel da equipe")).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Convites (1)" })).toHaveAttribute("href", "/painel/convites");
+
+    fireEvent.click(screen.getByRole("button", { name: "Ver seus convites" }));
+    expect(await screen.findByText("Academia Alpha quer você na equipe como professor.")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/painel/convites");
+  });
+
+  it("/painel/convites sem sessão mostra a tela de convites, não o login, e não oferece Sair", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+    vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue(null);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: false });
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    expect(await screen.findByText(/abra o link que chegou no seu e-mail/)).toBeInTheDocument();
+    expect(screen.queryByText("Painel da equipe")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Sair/ })).not.toBeInTheDocument();
+  });
+
+  it("/painel/convites de quem já é da equipe não vira academia de slug convites", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([{ ...CONVITE, academia_id: "b", academia_nome: "Academia Beta" }]);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    expect(await screen.findByText("Academia Beta quer você na equipe como professor.")).toBeInTheDocument();
+    expect(screen.queryByText(/Você não faz parte da equipe da academia/)).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe("/painel/convites");
+  });
+
+  it("depois do aceite, recarrega as academias e abre a aceita", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValueOnce([]).mockResolvedValue([A, B]);
+    vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("user-novo");
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([{ ...CONVITE, academia_id: "b", academia_nome: "Academia Beta" }]);
+    vi.spyOn(convites, "aceitarConvite").mockResolvedValue({ sucesso: true });
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Aceitar convite" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Academia Beta" })).toBeInTheDocument());
+    expect(window.location.pathname).toBe("/painel/beta");
+    expect(localStorage.getItem("honorteam.painel.academia")).toBe("beta");
+    expect(listar).toHaveBeenCalledTimes(2);
+  });
+
+  it("o cabeçalho mostra os convites pendentes de quem já está numa academia", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE, { ...CONVITE, convite_id: "c2" }]);
+    render(<PainelApp />);
+
+    expect(await screen.findByRole("link", { name: "Convites (2)" })).toBeInTheDocument();
+  });
+
+  it("Equipe aparece no menu só para dono e admin e abre a seção", async () => {
+    vi.spyOn(equipe, "listarEquipe").mockResolvedValue([]);
+    vi.spyOn(equipe, "listarConvitesPendentes").mockResolvedValue([]);
+    vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("user-a");
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A, B]);
+    abrir("/painel/alpha/equipe");
+    const { unmount } = render(<PainelApp />);
+
+    const menu = await screen.findByRole("navigation", { name: "Menu do painel" });
+    expect(within(menu).getByRole("link", { name: "Equipe" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("heading", { name: "Equipe" })).toBeInTheDocument();
+    unmount();
+
+    // Professor na B: sem o item, e a URL da seção cai no início.
+    abrir("/painel/beta/equipe");
+    render(<PainelApp />);
+    const menuB = await screen.findByRole("navigation", { name: "Menu do painel" });
+    expect(within(menuB).queryByRole("link", { name: "Equipe" })).not.toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe("/painel/beta"));
   });
 });

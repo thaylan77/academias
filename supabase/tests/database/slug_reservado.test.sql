@@ -2,7 +2,7 @@
 -- academia, nem na criação (criar_academia) nem na troca pelo billing.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(17);
 
 create function public.__erro_de(p_sql text)
 returns jsonb
@@ -75,6 +75,8 @@ select is(public.__erro_de($$select public.criar_academia('Dojo', 'entrar')$$) -
           'slug_reservado', 'entrar é reservado');
 select is(public.__erro_de($$select public.criar_academia('Dojo', 'assets')$$) ->> 'hint',
           'slug_reservado', 'assets é reservado');
+select is(public.__erro_de($$select public.criar_academia('Dojo', 'convites')$$) ->> 'hint',
+          'slug_reservado', 'convites é reservado (/painel/convites é a tela dos convites da equipe)');
 select is(public.__erro_de($$select public.criar_academia('Dojo', '  PAINEL ')$$) ->> 'hint',
           'slug_reservado', 'maiúsculas e espaços não escapam da reserva (o slug é normalizado antes)');
 select is(public.__erro_de($$select public.criar_academia('Dojo', 'painel-dojo')$$) ->> 'hint',
