@@ -79,6 +79,10 @@ type Estado =
   // Há sessão, mas o login não é da equipe de nenhuma academia: quem chegou
   // por um convite e ainda não aceitou, ou quem foi desativado.
   | { fase: "sem_equipe" }
+  // Saiu de /painel/convites com a senha salva ou o convite aceito, mas a
+  // sessão ainda não vale para os vínculos afetados: o painel só abre depois
+  // de renovar (`academiaId`: o vínculo aceito; sem ele, todos).
+  | { fase: "sessao_pendente"; academiaId?: string; tentouDeNovo?: true }
   | { fase: "pronto"; academias: AcademiaDoMembro[] };
 
 export const PainelApp: React.FC = () => {
@@ -103,6 +107,9 @@ export const PainelApp: React.FC = () => {
   // Saída dos convites que não relê: a do próprio aceite (que já carregou e
   // abre a academia aceita) e a do Sair (que decide sozinho o que mostrar).
   const saidaSemRecarga = useRef(false);
+  // Saída (signOut) em andamento: nenhuma carga ou navegação disparada por um
+  // aceite ou pela troca de rota vale até ela terminar.
+  const saindo = useRef(false);
   const estavaEmConvites = useRef(emConvites);
 
   // `alvo`: academia a abrir quando a carga terminar (a do convite recém-aceito).
@@ -114,14 +121,14 @@ export const PainelApp: React.FC = () => {
         return (await usuarioDaSessao()) ? { fase: "sem_equipe" } : { fase: "login" };
       })
       .then((novo) => {
-        if (minha !== geracao.current) return;
+        if (minha !== geracao.current || saindo.current) return;
         const aceita = alvo && novo.fase === "pronto" ? novo.academias.find((a) => a.academia_id === alvo) : undefined;
         if (aceita) {
-          saidaSemRecarga.current = true;
+          if (ehCaminhoDeConvites(window.location.pathname)) saidaSemRecarga.current = true;
           guardarAcademia(aceita.slug);
           navegar(caminhoPainel(aceita.slug));
         } else if (alvo) {
-          saidaSemRecarga.current = true;
+          if (ehCaminhoDeConvites(window.location.pathname)) saidaSemRecarga.current = true;
           navegar("/painel");
         }
         setEstado(novo);
@@ -162,12 +169,15 @@ export const PainelApp: React.FC = () => {
   // Saída de /painel/convites por qualquer caminho (botão, Voltar do
   // navegador, link): a senha ou um aceite podem ter mudado as academias, e a
   // lista de antes não vale. Espera a gravação em andamento do mesmo login
-  // terminar, faz a renovação que ainda faltar e relê. A nova carga também
-  // invalida a do aceite em andamento, que então não navega mais.
+  // terminar e faz a renovação que ainda faltar: confirmada, relê; senão o
+  // painel fica em sessao_pendente até renovar (ou sair). A nova carga também
+  // invalida a do aceite em andamento, que então não navega mais. Durante um
+  // Sair, nada disso roda.
   useEffect(() => {
     const estava = estavaEmConvites.current;
     estavaEmConvites.current = emConvites;
     if (!estava || emConvites) return;
+    if (saindo.current) return;
     if (saidaSemRecarga.current) {
       saidaSemRecarga.current = false;
       return;
@@ -177,12 +187,16 @@ export const PainelApp: React.FC = () => {
     const g = gravacao.current;
     gravacao.current = null;
     const preparar = async () => {
-      if (!g || g.login !== usuarioAtual.current) return;
+      if (!g || g.login !== usuarioAtual.current) return true;
       const falta = await g.fim.catch((): RenovacaoQueFalta => null);
-      if (falta && minha === geracao.current) await renovarSessao(falta.academiaId).catch(() => false);
+      if (!falta) return true;
+      return renovarSessao(falta.academiaId).catch(() => false).then((ok) => {
+        if (!ok && minha === geracao.current) setEstado({ fase: "sessao_pendente", academiaId: falta.academiaId });
+        return ok;
+      });
     };
-    void preparar().then(() => {
-      if (minha === geracao.current) void carregar();
+    void preparar().then((ok) => {
+      if (ok && minha === geracao.current) void carregar();
     });
   }, [emConvites, carregar]);
 
@@ -223,9 +237,17 @@ export const PainelApp: React.FC = () => {
   }, [estado, caminho, substituir]);
 
   const sair = async () => {
+    saindo.current = true;
     geracao.current++;
     gravacao.current = null;
-    const saiu = await sairDoPainel();
+    let saiu = false;
+    try {
+      saiu = await sairDoPainel();
+    } finally {
+      // Invalida também a carga que um aceite tenha começado durante a espera.
+      geracao.current++;
+      saindo.current = false;
+    }
     guardarAcademia(null);
     // Saindo de /painel/convites, a troca de rota não relê: falha_ao_sair
     // não pode virar uma carga que reabriria o painel com a sessão que ficou.
@@ -279,7 +301,7 @@ export const PainelApp: React.FC = () => {
   // painel (nem da falha ao carregá-las). A chave remonta a tela quando o
   // login muda (saída ou entrada em outra aba), sem sobrar convites de outro.
   if (emConvites && estado.fase !== "falha_ao_sair") {
-    const logado = estado.fase === "pronto" || estado.fase === "sem_equipe";
+    const logado = estado.fase === "pronto" || estado.fase === "sem_equipe" || estado.fase === "sessao_pendente";
     // Login que abriu a tela: o aceite de um login não abre nada para outro.
     const doLogin = usuarioAtual.current;
     return (
@@ -295,7 +317,7 @@ export const PainelApp: React.FC = () => {
               gravacao.current = { login: doLogin, fim };
             }}
             aoAceitar={(academiaId) => {
-              if (usuarioAtual.current !== doLogin) return;
+              if (usuarioAtual.current !== doLogin || saindo.current) return;
               gravacao.current = null;
               setAbrindoAceita(true);
               void carregar(academiaId).finally(() => setAbrindoAceita(false));
@@ -308,6 +330,42 @@ export const PainelApp: React.FC = () => {
 
   if (estado.fase === "carregando") {
     return <p className="py-16 text-center text-sm text-zinc-500" role="status">Carregando o painel...</p>;
+  }
+
+  if (estado.fase === "sessao_pendente") {
+    const { academiaId } = estado;
+    const tentarDeNovo = () => {
+      const minha = ++geracao.current;
+      setEstado({ fase: "carregando" });
+      void renovarSessao(academiaId)
+        .catch(() => false)
+        .then((ok) => {
+          if (minha !== geracao.current) return;
+          if (ok) void carregar(academiaId);
+          else setEstado({ fase: "sessao_pendente", academiaId, tentouDeNovo: true });
+        });
+    };
+    return (
+      <Moldura aoSair={sair}>
+        <div role="alert" className="max-w-lg mx-auto border-l-2 border-red-500 pl-4">
+          <p className="text-sm text-zinc-200">
+            {academiaId
+              ? "O convite foi aceito, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."
+              : "A senha foi salva, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."}
+          </p>
+          {estado.tentouDeNovo && (
+            <p className="mt-2 text-sm text-red-400">Ainda não foi possível atualizar a sessão.</p>
+          )}
+          <p className="mt-2 text-xs text-zinc-500">
+            Se não der certo, saia e entre de novo com o seu e-mail e a sua senha.
+          </p>
+        </div>
+        <div className="flex justify-center gap-3 mt-6">
+          <Button onClick={tentarDeNovo}>Atualizar a sessão</Button>
+          <Button variant="outline" onClick={sair}>Sair deste aparelho</Button>
+        </div>
+      </Moldura>
+    );
   }
 
   if (estado.fase === "falha_ao_carregar") {
