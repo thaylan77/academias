@@ -5,7 +5,7 @@ commit `0c6a49f1fa56a1d472575da86a94dbc1edb78eda` (licença MIT, abaixo).
 
 - `.claude/commands/security-review.md`: cópia do comando desse commit, com
   estas alterações locais: compara com `origin/main` (e não `origin/HEAD`);
-  inclui `categorias-do-projeto.txt` lido do `origin/main`; manda ler os
+  inclui `categorias-do-projeto.txt` lido do `origin/main` (por `git diff` contra a árvore vazia, e não `git show origin/main:caminho`, que o Git Bash do Windows converte em lista de caminhos e quebra); manda ler os
   arquivos novos não rastreados; pede o relatório em português; e acrescenta
   "PROJECT OVERRIDES" ao filtro de falsos positivos (isolamento entre
   academias, regras do projeto que não são "hardening", `.claude/` e

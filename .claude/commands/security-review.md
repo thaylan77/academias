@@ -82,10 +82,10 @@ SECURITY CATEGORIES TO EXAMINE:
 - API endpoint data leakage
 - Debug information exposure
 
-**Project-specific categories (Honor Team; same file the CI Action uses, `.github/seguranca/categorias-do-projeto.txt`, read from `origin/main` so the branch under review cannot rewrite its own rules):**
+**Project-specific categories (Honor Team; same file the CI Action uses, `.github/seguranca/categorias-do-projeto.txt`, read from `origin/main` so the branch under review cannot rewrite its own rules). Shown as a diff against the empty tree: every line starting with `+` is a line of the file.**
 
 ```
-!`git show origin/main:.github/seguranca/categorias-do-projeto.txt`
+!`git diff 4b825dc642cb6eb9a060e54bf8d69288fbee4904 origin/main -- .github/seguranca/categorias-do-projeto.txt`
 ```
 
 Additional notes:
