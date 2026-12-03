@@ -423,8 +423,16 @@ Deno.test({
     const envelhece = await a.c.servico.from("convites_envios")
       .update({ reservado_em: new Date(Date.now() - 5 * 60_000).toISOString() }).eq("id", reserva.data![0].id);
     if (envelhece.error) throw envelhece.error;
+    // O job agendado (pg_cron, a cada minuto) pode chegar antes desta chamada:
+    // o que importa é o estado da reserva, não quem a liberou.
     const job = await a.c.servico.rpc("liberar_reservas_abandonadas_interna");
-    assertEquals([job.error, job.data], [null, 1]);
+    assertEquals(job.error, null);
+    const liberada = await a.c.servico.from("convites_envios").select("liberado_em, tentativa_em")
+      .eq("id", reserva.data![0].id);
+    assert(
+      liberada.data![0].liberado_em !== null && liberada.data![0].tentativa_em === null,
+      "a reserva abandonada foi liberada, sem tentativa",
+    );
 
     // Outra academia convida o mesmo endereço e o e-mail sai.
     const r2 = await convidarMembro(
@@ -599,8 +607,16 @@ Deno.test({
     const envelhece = await a.c.servico.from("convites_envios")
       .update({ reservado_em: new Date(Date.now() - 5 * 60_000).toISOString() }).eq("id", reserva.data![0].id);
     if (envelhece.error) throw envelhece.error;
+    // O job agendado (pg_cron, a cada minuto) pode chegar antes desta chamada:
+    // o que importa é o estado da reserva, não quem a liberou.
     const job = await a.c.servico.rpc("liberar_reservas_abandonadas_interna");
-    assertEquals([job.error, job.data], [null, 1]);
+    assertEquals(job.error, null);
+    const liberada = await a.c.servico.from("convites_envios").select("liberado_em, tentativa_em")
+      .eq("id", reserva.data![0].id);
+    assert(
+      liberada.data![0].liberado_em !== null && liberada.data![0].tentativa_em === null,
+      "a reserva abandonada foi liberada, sem tentativa",
+    );
 
     const r2 = await convidarMembro(
       pedido(b.token, { academia_id: b.academiaId, email: endereco, papel: "professor" }),
