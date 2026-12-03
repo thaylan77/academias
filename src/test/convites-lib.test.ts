@@ -19,17 +19,19 @@ vi.mock("../lib/supabase", () => ({
       getUser: falso.usuario,
       refreshSession: falso.refresh,
     },
-    from: () => ({
-      select: () => ({
-        eq: () => ({
-          eq: async () => ({ data: falso.vinculos(), error: null }),
-        }),
-      }),
-    }),
+    from: () => {
+      // Consulta encadeada (.select().eq()...): qualquer número de filtros.
+      const consulta = {
+        select: () => consulta,
+        eq: () => consulta,
+        then: (resolver: (r: unknown) => unknown) => resolver({ data: falso.vinculos(), error: null }),
+      };
+      return consulta;
+    },
   },
 }));
 
-import { renovarSessao, senhaGravada } from "../lib/convites";
+import { aceiteGravado, renovarSessao, senhaGravada } from "../lib/convites";
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
 const antesDoMarco = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: null });
@@ -132,5 +134,34 @@ describe("convites: senhaGravada (resposta perdida da concluir-senha)", () => {
   it("falha ao consultar o Auth: erro (a tela trata como incerta)", async () => {
     falso.usuario.mockResolvedValue({ data: { user: null }, error: new Error("rede") });
     await expect(senhaGravada()).rejects.toThrow("rede");
+  });
+});
+
+describe("convites: aceiteGravado (resposta perdida do aceite)", () => {
+  beforeEach(() => {
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: 1 }] });
+    falso.vinculos.mockReset();
+  });
+  const vinculo = (v: Record<string, unknown>) =>
+    falso.vinculos.mockReturnValue([{ academia_id: "a", papel: "professor", verificado: true, sessao_do_aceite: "s1", ...v }]);
+
+  it("vínculo verificado pelo aceite desta sessão: gravado", async () => {
+    vinculo({});
+    expect(await aceiteGravado("a")).toBe(true);
+  });
+
+  it("vínculo anterior ao convite, ainda não verificado: não gravado", async () => {
+    vinculo({ verificado: false, sessao_do_aceite: null });
+    expect(await aceiteGravado("a")).toBe(false);
+  });
+
+  it("vínculo verificado por um aceite de outra sessão: não gravado", async () => {
+    vinculo({ sessao_do_aceite: "s0" });
+    expect(await aceiteGravado("a")).toBe(false);
+  });
+
+  it("vínculo de aluno: não gravado", async () => {
+    vinculo({ papel: "aluno" });
+    expect(await aceiteGravado("a")).toBe(false);
   });
 });

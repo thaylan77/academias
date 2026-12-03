@@ -166,21 +166,32 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
 // Conferência que falha (sem conexão) deixa a gravação incerta: a tela não
 // a dá por feita nem por não feita, e confere de novo antes de seguir.
 
-/** O aceite chegou a gravar o vínculo de equipe nesta academia? */
+/**
+ * O aceite desta sessão chegou a ser gravado nesta academia? O aceite deixa o
+ * vínculo ativo, de equipe, verificado e com sessao_do_aceite = a sessão
+ * dele. Um vínculo anterior ao convite não serve de prova: o não verificado
+ * (o convite continua na lista justamente para verificá-lo) e o desativado
+ * não passam, e nenhum outro aceite grava esta sessão.
+ */
 export async function aceiteGravado(academiaId: string): Promise<boolean> {
   if (!supabase) return false;
-  const { data: sessao } = await supabase.auth.getSession();
+  const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
+  if (erroSessao) throw erroSessao;
   const usuarioId = sessao?.session?.user.id;
-  if (!usuarioId) return false;
+  const claims = sessao?.session ? claimsDoToken(sessao.session.access_token) : null;
+  const sessaoId = typeof claims?.session_id === "string" ? claims.session_id : null;
+  if (!usuarioId || !sessaoId) return false;
   // A própria linha o login sempre lê, mesmo antes do marco vale_a_partir.
   const { data, error } = await supabase
     .from("membros_academia")
-    .select("academia_id, papel")
+    .select("academia_id, papel, verificado, sessao_do_aceite")
     .eq("user_id", usuarioId)
     .eq("academia_id", academiaId)
     .eq("ativo", true);
   if (error) throw error;
-  return (data ?? []).some((v) => PAPEIS_DA_EQUIPE.includes(v.papel));
+  return (data ?? []).some(
+    (v) => PAPEIS_DA_EQUIPE.includes(v.papel) && v.verificado === true && v.sessao_do_aceite === sessaoId
+  );
 }
 
 // Métodos de login que provam a posse do e-mail (os mesmos do aceite no banco).
