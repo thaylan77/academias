@@ -39,11 +39,16 @@ const acaoTexto =
  * /painel/convites: convites do e-mail confirmado do login. Com a conta
  * marcada para definir senha, a senha vem antes (etapa 1) e o aceite depois
  * (etapa 2). `aoAceitar` recebe a academia aceita, para o painel abri-la.
+ * `aoMudarSessaoPendente` avisa o painel quando a sessão ainda pode não valer
+ * para o que a tela mudou (senha ou aceite em andamento, renovação pendente):
+ * se a pessoa sair por outro caminho, o painel renova antes de reler.
  */
-export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; aoIrParaPainel: () => void }> = ({
-  aoAceitar,
-  aoIrParaPainel,
-}) => {
+export const ConvitesTela: React.FC<{
+  aoAceitar: (academiaId: string) => void;
+  aoIrParaPainel: () => void;
+  aoMudarSessaoPendente?: (pendente: boolean) => void;
+}> = ({ aoAceitar, aoIrParaPainel, aoMudarSessaoPendente }) => {
+  const informar = (pendente: boolean) => aoMudarSessaoPendente?.(pendente);
   const [estado, setEstado] = useState<Estado>({ fase: "carregando" });
   const [aviso, setAviso] = useState<Aviso | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -158,6 +163,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
 
   const aceitar = (c: MeuConvite) =>
     executar(async () => {
+      informar(true);
       const res = await aceitarConvite(c.convite_id, c.academia_id);
       if (res.sucesso) {
         if (!viva.current) return;
@@ -169,6 +175,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
         }
         return;
       }
+      informar(false);
       if (tratarSemSessao(res)) return;
       if (res.hint === "senha_pendente") {
         geracao.current++;
@@ -202,6 +209,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
 
   const salvarSenha = (senha: string) =>
     executar(async () => {
+      informar(true);
       const res = await definirSenha(senha);
       if (res.sucesso) {
         // Descarta qualquer carga em andamento, que ainda veria a marca antiga.
@@ -211,6 +219,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
           setPendente({ tipo: "senha" });
           return;
         }
+        informar(false);
         setAviso({
           linha: "geral",
           tipo: "ok",
@@ -218,6 +227,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
         });
         return;
       }
+      informar(false);
       if (tratarSemSessao(res)) return;
       setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
     });
@@ -232,6 +242,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
         return;
       }
       setPendente(null);
+      informar(false);
       if (p.tipo === "aceite") {
         aoAceitar(p.academiaId);
         return;

@@ -583,4 +583,58 @@ describe("Painel da equipe: convites", () => {
     expect(window.location.pathname).toBe("/painel/convites");
     expect(screen.queryByText("Abrindo a academia...")).not.toBeInTheDocument();
   });
+
+  // Voltar do navegador: o caminho muda sem passar pelos botões da tela.
+  const voltarPara = (caminho: string) =>
+    act(() => {
+      window.history.pushState({}, "", caminho);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+  it("Voltar com a renovação pendente depois da senha renova a sessão antes de reler as academias", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: true, sessaoRenovada: false });
+    const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(true);
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("link", { name: "Convites (1)" }));
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+    expect(await screen.findByText(/Senha salva, mas a sua sessão/)).toBeInTheDocument();
+    expect(renovar).not.toHaveBeenCalled();
+    const antes = listar.mock.calls.length;
+
+    voltarPara("/painel/alpha");
+    await waitFor(() => expect(listar.mock.calls.length).toBeGreaterThan(antes));
+    expect(renovar).toHaveBeenCalledWith();
+    expect(renovar.mock.invocationCallOrder[0]).toBeLessThan(listar.mock.invocationCallOrder[antes]);
+    expect(await screen.findByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument();
+  });
+
+  it("Voltar durante a carga depois do aceite: a resposta atrasada não leva à academia aceita", async () => {
+    let soltar: (v: AcademiaDoMembro[]) => void = () => {};
+    vi.spyOn(painel, "listarMinhasAcademias")
+      .mockResolvedValueOnce([A])
+      .mockImplementationOnce(() => new Promise((r) => (soltar = r)))
+      .mockResolvedValue([A]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([{ ...CONVITE, academia_id: "b", academia_nome: "Academia Beta" }]);
+    vi.spyOn(convites, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(true);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText("Abrindo a academia...")).toBeInTheDocument();
+    voltarPara("/painel/alpha");
+    expect(await screen.findByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument();
+
+    await act(async () => soltar([A, B]));
+    expect(window.location.pathname).toBe("/painel/alpha");
+    expect(renovar).not.toHaveBeenCalled();
+  });
 });
