@@ -151,17 +151,19 @@ export const ConvitesTela: React.FC<{
 
   // Carrega a situação da conta e os convites. Com `manterSeFalhar`, uma falha
   // não troca a tela já carregada pelo erro (recarga depois de uma ação).
-  // `conferirSenha`: confere uma senha desta sessão que ficou sem resposta
-  // (outra montagem, ou antes de recarregar a página). Não na carga que corre
-  // junto com uma gravação herdada, ainda a caminho: ela confere ao terminar.
-  const carregar = useCallback(async (manterSeFalhar = false, conferirSenha = false) => {
+  // Toda carga confere uma senha desta sessão que ficou sem resposta (outra
+  // montagem, ou antes de recarregar a página): qualquer carga pode liberar o
+  // formulário. Menos enquanto uma gravação herdada ainda corre: a marca dela
+  // está lá com a resposta a caminho, e a conferência vem quando ela termina.
+  const herdadaCorrendo = useRef(gravacaoAnterior !== undefined);
+  const carregar = useCallback(async (manterSeFalhar = false) => {
     const minha = ++geracao.current;
     try {
       const conta = await situacaoDaConta();
       const novo: Estado = conta.sessao
         ? { fase: "pronto", definirSenha: conta.definirSenha, convites: await listarMeusConvites() }
         : { fase: "sem_sessao" };
-      const senha = conta.sessao && conferirSenha ? await senhaSemResposta() : null;
+      const senha = conta.sessao && !herdadaCorrendo.current ? await senhaSemResposta() : null;
       if (minha !== geracao.current) return;
       setEstado(novo);
       if (senha === "incerta") setPendente({ tipo: "senha_incerta" });
@@ -180,7 +182,7 @@ export const ConvitesTela: React.FC<{
   // terminar e assume a renovação que ainda faltar. Lida só na montagem.
   const herdada = useRef(gravacaoAnterior);
   useEffect(() => {
-    carregar(false, !herdada.current);
+    carregar();
     return () => {
       geracao.current++;
     };
@@ -201,7 +203,8 @@ export const ConvitesTela: React.FC<{
         } else if (falta?.academiaId) setPendente({ tipo: "aceite", academiaId: falta.academiaId });
         else if (falta?.incerto) setPendente({ tipo: "senha_incerta" });
         else if (falta) setPendente({ tipo: "senha" });
-        await carregar(true, true);
+        herdadaCorrendo.current = false;
+        await carregar(true);
       })
       .finally(() => {
         if (!vale) return;

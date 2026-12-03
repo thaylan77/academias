@@ -940,4 +940,27 @@ describe("Painel da equipe: convites", () => {
     expect(sair).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Receber um link novo" })).toBeEnabled();
   });
+
+  it("senha incerta: a saída global que falha é repetida global, com o aviso do link, sem outro e-mail", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
+    vi.spyOn(convites, "senhaGravada").mockResolvedValue(false);
+    const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar sair de novo" }));
+    await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
+    expect(sair.mock.calls).toEqual([["global"], ["global"]]);
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
+  });
 });

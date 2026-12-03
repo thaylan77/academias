@@ -450,4 +450,17 @@ describe("Painel: /painel/convites", () => {
     await waitFor(() => expect(pendente).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(/A conexão caiu ao salvar a senha/)).not.toBeInTheDocument();
   });
+
+  it("primeira carga com erro e a nova tentativa: confere a senha sem resposta antes de liberar o formulário", async () => {
+    vi.spyOn(lib, "situacaoDaConta")
+      .mockRejectedValueOnce(new Error("rede"))
+      .mockResolvedValue({ sessao: true, definirSenha: true });
+    const pendente = vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(pendente).toHaveBeenCalledTimes(1);
+  });
 });

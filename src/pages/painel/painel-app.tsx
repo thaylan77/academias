@@ -75,7 +75,9 @@ type Estado =
   // Há sessão guardada, mas não deu para confirmá-la ou carregar as academias
   // (rede, Auth fora do ar): nada de dados, nem de formulário fingindo que saiu.
   | { fase: "falha_ao_carregar" }
-  | { fase: "falha_ao_sair" }
+  // `global` e `aviso`: a saída que falhou era a da senha incerta (o link novo
+  // já foi enviado); a nova tentativa repete a mesma saída, sem outro e-mail.
+  | { fase: "falha_ao_sair"; global?: true; aviso?: string }
   // Há sessão, mas o login não é da equipe de nenhuma academia: quem chegou
   // por um convite e ainda não aceitou, ou quem foi desativado.
   | { fase: "sem_equipe" }
@@ -284,7 +286,11 @@ export const PainelApp: React.FC = () => {
     // Se a sessão pode ter ficado guardada, não finge que saiu: esconde a
     // academia e pede nova tentativa (computador compartilhado da recepção).
     saidaFalhou.current = !saiu;
-    setEstado(saiu ? { fase: "login", ...(aviso ? { aviso } : {}) } : { fase: "falha_ao_sair" });
+    setEstado(
+      saiu
+        ? { fase: "login", ...(aviso ? { aviso } : {}) }
+        : { fase: "falha_ao_sair", ...(escopo === "global" ? { global: true as const } : {}), ...(aviso ? { aviso } : {}) }
+    );
   };
   const sair = () => encerrar("local");
   const sairDeTodos = (aviso?: string) => encerrar("global", aviso);
@@ -464,8 +470,10 @@ export const PainelApp: React.FC = () => {
   }
 
   if (estado.fase === "falha_ao_sair") {
+    const { global, aviso } = estado;
+    const sairDeNovo = () => (global ? sairDeTodos(aviso) : sair());
     return (
-      <Moldura aoSair={sair}>
+      <Moldura aoSair={sairDeNovo}>
         <Alert variant="destructive" role="alert" className="max-w-lg mx-auto">
           <AlertDescription>
             Não foi possível encerrar a sessão neste aparelho, e ela pode continuar ativa. Verifique a conexão
@@ -473,7 +481,7 @@ export const PainelApp: React.FC = () => {
           </AlertDescription>
         </Alert>
         <div className="text-center mt-6">
-          <Button onClick={sair}>Tentar sair de novo</Button>
+          <Button onClick={sairDeNovo}>Tentar sair de novo</Button>
         </div>
       </Moldura>
     );
