@@ -110,6 +110,9 @@ export const PainelApp: React.FC = () => {
   // Saída (signOut) em andamento: nenhuma carga ou navegação disparada por um
   // aceite ou pela troca de rota vale até ela terminar.
   const saindo = useRef(false);
+  // A última saída falhou (a sessão pode ter ficado): nenhuma releitura, por
+  // nenhuma rota (Voltar e Avançar inclusive), até um Sair dar certo.
+  const saidaFalhou = useRef(false);
   const estavaEmConvites = useRef(emConvites);
 
   // `alvo`: academia a abrir quando a carga terminar (a do convite recém-aceito).
@@ -121,7 +124,7 @@ export const PainelApp: React.FC = () => {
         return (await usuarioDaSessao()) ? { fase: "sem_equipe" } : { fase: "login" };
       })
       .then((novo) => {
-        if (minha !== geracao.current || saindo.current) return;
+        if (minha !== geracao.current || saindo.current || saidaFalhou.current) return;
         const aceita = alvo && novo.fase === "pronto" ? novo.academias.find((a) => a.academia_id === alvo) : undefined;
         if (aceita) {
           if (ehCaminhoDeConvites(window.location.pathname)) saidaSemRecarga.current = true;
@@ -177,7 +180,7 @@ export const PainelApp: React.FC = () => {
     const estava = estavaEmConvites.current;
     estavaEmConvites.current = emConvites;
     if (!estava || emConvites) return;
-    if (saindo.current) return;
+    if (saindo.current || saidaFalhou.current) return;
     if (saidaSemRecarga.current) {
       saidaSemRecarga.current = false;
       return;
@@ -218,6 +221,8 @@ export const PainelApp: React.FC = () => {
         // Qualquer outra mudança (saída, ou entrada em outra aba) invalida a
         // carga e a tentativa de login em andamento.
         geracao.current++;
+        // A sessão da saída que falhou não é mais a deste aparelho.
+        saidaFalhou.current = false;
         if (usuarioId === null) {
           setEstado({ fase: "login" });
           return;
@@ -261,6 +266,7 @@ export const PainelApp: React.FC = () => {
     navegar("/painel");
     // Se a sessão pode ter ficado guardada, não finge que saiu: esconde a
     // academia e pede nova tentativa (computador compartilhado da recepção).
+    saidaFalhou.current = !saiu;
     setEstado(saiu ? { fase: "login" } : { fase: "falha_ao_sair" });
   };
 
@@ -291,6 +297,7 @@ export const PainelApp: React.FC = () => {
       if (res.sessaoPodeTerFicado) {
         geracao.current++;
         guardarAcademia(null);
+        saidaFalhou.current = true;
         setEstado({ fase: "falha_ao_sair" });
         return null;
       }
@@ -310,6 +317,7 @@ export const PainelApp: React.FC = () => {
     const logado = estado.fase === "pronto" || estado.fase === "sem_equipe" || estado.fase === "sessao_pendente";
     // Login que abriu a tela: o aceite de um login não abre nada para outro.
     const doLogin = usuarioAtual.current;
+    const anterior = gravacao.current;
     return (
       <Moldura aoSair={logado ? sair : undefined}>
         {abrindoAceita ? (
@@ -322,6 +330,9 @@ export const PainelApp: React.FC = () => {
             aoGravar={(fim) => {
               gravacao.current = { login: doLogin, fim };
             }}
+            // Saiu e voltou com uma gravação deste login ainda sem a sessão
+            // confirmada: a tela nova espera por ela, sem começar outra.
+            gravacaoAnterior={anterior && anterior.login === doLogin ? anterior.fim : undefined}
             aoAceitar={(academiaId) => {
               if (usuarioAtual.current !== doLogin || saindo.current) return;
               gravacao.current = null;

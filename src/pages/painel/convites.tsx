@@ -30,7 +30,8 @@ const DIA_E_MES = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "lon
 
 // Senha salva ou convite aceito, mas o token novo ainda não vale para o vínculo
 // (vale_a_partir). A tela oferece renovar de novo, sem repetir a senha nem o aceite.
-type Pendente = { tipo: "senha" } | { tipo: "aceite"; academiaId: string; nome: string };
+// `nome` falta quando a pendência veio de uma montagem anterior da tela.
+type Pendente = { tipo: "senha" } | { tipo: "aceite"; academiaId: string; nome?: string };
 
 const acaoTexto =
   "text-sm text-zinc-400 hover:text-white underline-offset-4 hover:underline disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded-sm";
@@ -50,12 +51,16 @@ export type RenovacaoQueFalta = { academiaId?: string } | null;
  * enquanto ela corre: se a pessoa sair por outro caminho (Voltar do
  * navegador), o painel espera a gravação terminar e faz a renovação que
  * faltar antes de reler as academias.
+ * `gravacaoAnterior`: gravação de uma montagem anterior (a pessoa saiu e
+ * voltou com ela ainda correndo, ou com a renovação pendente). A tela não
+ * começa outra antes de ela terminar e herda a renovação que faltar.
  */
 export const ConvitesTela: React.FC<{
   aoAceitar: (academiaId: string) => void;
   aoIrParaPainel: () => void;
   aoGravar?: (fim: Promise<RenovacaoQueFalta>) => void;
-}> = ({ aoAceitar, aoIrParaPainel, aoGravar }) => {
+  gravacaoAnterior?: Promise<RenovacaoQueFalta>;
+}> = ({ aoAceitar, aoIrParaPainel, aoGravar, gravacaoAnterior }) => {
   // Roda a gravação e a entrega ao painel antes de esperar por ela.
   const gravando = (fazer: () => Promise<RenovacaoQueFalta>) => {
     const fim = fazer();
@@ -104,6 +109,32 @@ export const ConvitesTela: React.FC<{
     carregar();
     return () => {
       geracao.current++;
+    };
+  }, [carregar]);
+
+  // Gravação herdada de uma montagem anterior: trava as ações até ela
+  // terminar e assume a renovação que ainda faltar. Lida só na montagem.
+  const herdada = useRef(gravacaoAnterior);
+  useEffect(() => {
+    const anterior = herdada.current;
+    if (!anterior) return;
+    emAndamento.current = true;
+    setOcupado(true);
+    let vale = true;
+    void anterior
+      .catch((): RenovacaoQueFalta => null)
+      .then(async (falta) => {
+        if (!vale) return;
+        if (falta) setPendente(falta.academiaId ? { tipo: "aceite", academiaId: falta.academiaId } : { tipo: "senha" });
+        await carregar(true);
+      })
+      .finally(() => {
+        if (!vale) return;
+        emAndamento.current = false;
+        setOcupado(false);
+      });
+    return () => {
+      vale = false;
     };
   }, [carregar]);
 
@@ -278,7 +309,7 @@ export const ConvitesTela: React.FC<{
     <div role="alert" className="mb-8 border-l-2 border-red-500 pl-4">
       <p className="text-sm text-zinc-200">
         {pendente.tipo === "aceite"
-          ? `Convite de ${pendente.nome} aceito, mas a sua sessão ainda não foi atualizada para abrir a academia.`
+          ? `${pendente.nome ? `Convite de ${pendente.nome}` : "Convite"} aceito, mas a sua sessão ainda não foi atualizada para abrir a academia.`
           : "Senha salva, mas a sua sessão ainda não foi atualizada. Atualize antes de aceitar o convite."}
       </p>
       <Button size="sm" variant="outline" className="mt-3" disabled={ocupado} onClick={() => retomar(pendente)}>
