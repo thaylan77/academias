@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   MeuConvite,
-  SituacaoDaConta,
+  Resultado,
   aceitarConvite,
   definirSenha,
   listarMeusConvites,
@@ -21,9 +21,14 @@ type Estado =
   | { fase: "sem_sessao" }
   | { fase: "pronto"; definirSenha: boolean; convites: MeuConvite[] };
 
+// Aviso preso a um convite, ao formulário da senha ou ao topo da tela
+// ("geral": também os de convites que saíram da lista).
 type Aviso = { linha: string; tipo: "ok" | "erro"; texto: string };
 
 const DIA_E_MES = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long" });
+
+const MSG_SESSAO_NAO_RENOVADA =
+  "Convite aceito, mas não foi possível atualizar a sua sessão. Saia e entre de novo com o seu e-mail e a sua senha.";
 
 const acaoTexto =
   "text-sm text-zinc-400 hover:text-white underline-offset-4 hover:underline disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded-sm";
@@ -42,21 +47,27 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
   const [ocupado, setOcupado] = useState(false);
   const [recusando, setRecusando] = useState<string | null>(null);
   const geracao = useRef(0);
+  // Trava síncrona: dois cliques antes do próximo render não disparam duas ações.
+  const emAndamento = useRef(false);
 
-  const carregar = useCallback(() => {
+  // Carrega a situação da conta e os convites. Com `manterSeFalhar`, uma falha
+  // não troca a tela já carregada pelo erro (recarga depois de uma ação).
+  const carregar = useCallback(async (manterSeFalhar = false) => {
     const minha = ++geracao.current;
-    situacaoDaConta()
-      .then(async (conta: SituacaoDaConta) => {
-        if (!conta.sessao) return { fase: "sem_sessao" } as const;
-        const convites = await listarMeusConvites();
-        return { fase: "pronto", definirSenha: conta.definirSenha, convites } as const;
-      })
-      .then((novo) => {
-        if (minha === geracao.current) setEstado(novo);
-      })
-      .catch(() => {
-        if (minha === geracao.current) setEstado({ fase: "erro" });
-      });
+    try {
+      const conta = await situacaoDaConta();
+      const novo: Estado = conta.sessao
+        ? { fase: "pronto", definirSenha: conta.definirSenha, convites: await listarMeusConvites() }
+        : { fase: "sem_sessao" };
+      if (minha === geracao.current) setEstado(novo);
+    } catch {
+      if (minha !== geracao.current) return;
+      if (manterSeFalhar) {
+        setAviso({ linha: "geral", tipo: "erro", texto: "Não foi possível atualizar a lista. Recarregue a página." });
+      } else {
+        setEstado({ fase: "erro" });
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -65,6 +76,32 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
       geracao.current++;
     };
   }, [carregar]);
+
+  // Roda uma ação por vez, sempre liberando os botões no fim.
+  const executar = async (acao: () => Promise<void>) => {
+    if (emAndamento.current) return;
+    emAndamento.current = true;
+    setOcupado(true);
+    setAviso(null);
+    try {
+      await acao();
+    } catch {
+      setAviso({ linha: "geral", tipo: "erro", texto: "Não foi possível concluir. Verifique a conexão e tente de novo." });
+    } finally {
+      emAndamento.current = false;
+      setOcupado(false);
+    }
+  };
+
+  // Sessão recusada pelo servidor: a tela pede o link de novo.
+  const tratarSemSessao = (res: Resultado) => {
+    if (!res.sucesso && res.hint === "sem_sessao") {
+      geracao.current++;
+      setEstado({ fase: "sem_sessao" });
+      return true;
+    }
+    return false;
+  };
 
   if (estado.fase === "carregando") {
     return <p className="text-sm text-zinc-500" role="status">Carregando os seus convites...</p>;
@@ -107,112 +144,130 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
       </p>
     ) : null;
 
-  const aceitar = async (c: MeuConvite) => {
-    const linha = c.convite_id;
-    setOcupado(true);
-    setAviso(null);
-    const res = await aceitarConvite(c.convite_id);
-    setOcupado(false);
-    if (res.sucesso) {
-      aoAceitar(c.academia_id);
-      return;
-    }
-    setAviso({ linha, tipo: "erro", texto: res.mensagem });
-    if (res.hint === "senha_pendente") setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: true } : e));
-    if (res.hint === "convite_invalido") carregar();
-  };
-
-  const recusar = async (c: MeuConvite) => {
-    setOcupado(true);
-    setAviso(null);
-    const res = await recusarConvite(c.convite_id);
-    setOcupado(false);
-    setRecusando(null);
-    if (res.sucesso) {
-      setAviso({ linha: "geral", tipo: "ok", texto: `Convite de ${c.academia_nome} recusado.` });
-    } else {
+  const aceitar = (c: MeuConvite) =>
+    executar(async () => {
+      const res = await aceitarConvite(c.convite_id);
+      if (res.sucesso) {
+        if (res.sessaoRenovada) {
+          aoAceitar(c.academia_id);
+        } else {
+          await carregar(true);
+          setAviso({ linha: "geral", tipo: "erro", texto: MSG_SESSAO_NAO_RENOVADA });
+        }
+        return;
+      }
+      if (tratarSemSessao(res)) return;
+      if (res.hint === "senha_pendente") {
+        geracao.current++;
+        setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: true } : e));
+      }
+      if (res.hint === "convite_invalido") {
+        // O convite sai da lista: o aviso vai para o topo.
+        await carregar(true);
+        setAviso({ linha: "geral", tipo: "erro", texto: res.mensagem });
+        return;
+      }
       setAviso({ linha: c.convite_id, tipo: "erro", texto: res.mensagem });
-    }
-    carregar();
-  };
+    });
 
-  const listaDeConvites = (
-    <>
-      {convites.length === 0 ? (
-        <div>
-          <p className="text-sm text-zinc-300">Nenhum convite pendente para o seu e-mail.</p>
-          <button type="button" className={`${acaoTexto} mt-2`} onClick={aoIrParaPainel}>
-            Ir para o painel
-          </button>
-        </div>
-      ) : (
-        <ul className="divide-y divide-zinc-800" aria-label="Convites pendentes">
-          {convites.map((c) => (
-            <li key={c.convite_id} className="py-6 first:pt-0">
-              <p className="text-2xl font-extrabold leading-tight tracking-tight text-white sm:text-3xl">
-                {c.academia_nome} quer você na equipe como {PAPEL_NA_FRASE[c.papel] ?? c.papel}.
+  const recusar = (c: MeuConvite) =>
+    executar(async () => {
+      const res = await recusarConvite(c.convite_id);
+      setRecusando(null);
+      if (tratarSemSessao(res)) return;
+      if (res.sucesso || res.hint === "convite_invalido") {
+        await carregar(true);
+        setAviso({
+          linha: "geral",
+          tipo: res.sucesso ? "ok" : "erro",
+          texto: res.sucesso ? `Convite de ${c.academia_nome} recusado.` : res.mensagem,
+        });
+        return;
+      }
+      setAviso({ linha: c.convite_id, tipo: "erro", texto: res.mensagem });
+    });
+
+  const salvarSenha = (senha: string) =>
+    executar(async () => {
+      const res = await definirSenha(senha);
+      if (res.sucesso) {
+        // Descarta qualquer carga em andamento, que ainda veria a marca antiga.
+        geracao.current++;
+        setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: false } : e));
+        setAviso({
+          linha: "geral",
+          tipo: "ok",
+          texto: convites.length ? "Senha salva. Agora é só aceitar o convite." : "Senha salva.",
+        });
+        return;
+      }
+      if (tratarSemSessao(res)) return;
+      setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
+    });
+
+  const listaDeConvites =
+    convites.length === 0 ? (
+      <p className="text-sm text-zinc-300">Nenhum convite pendente para o seu e-mail.</p>
+    ) : (
+      <ul className="divide-y divide-zinc-800" aria-label="Convites pendentes">
+        {convites.map((c) => (
+          <li key={c.convite_id} className="py-6 first:pt-0">
+            <p className="text-2xl font-extrabold leading-tight tracking-tight text-white sm:text-3xl">
+              {c.academia_nome} quer você na equipe como {PAPEL_NA_FRASE[c.papel] ?? c.papel}.
+            </p>
+            <p className="mt-2 text-sm text-zinc-400">
+              O convite vale até {DIA_E_MES.format(new Date(c.expira_em))}.
+            </p>
+            {recusando === c.convite_id ? (
+              <p className="mt-4 flex flex-wrap items-baseline gap-4 text-sm text-zinc-300">
+                Recusar o convite de {c.academia_nome}?
+                <button type="button" autoFocus className={`${acaoTexto} text-red-400 hover:text-red-300`}
+                  disabled={ocupado} aria-label={`Confirmar a recusa do convite de ${c.academia_nome}`}
+                  onClick={() => recusar(c)}>
+                  Recusar
+                </button>
+                <button type="button" className={acaoTexto} disabled={ocupado} onClick={() => setRecusando(null)}>
+                  Voltar
+                </button>
               </p>
-              <p className="mt-2 text-sm text-zinc-400">
-                O convite vale até {DIA_E_MES.format(new Date(c.expira_em))}.
-              </p>
-              {recusando === c.convite_id ? (
-                <p className="mt-4 flex flex-wrap items-baseline gap-4 text-sm text-zinc-300">
-                  Recusar o convite de {c.academia_nome}?
-                  <button type="button" className={`${acaoTexto} text-red-400 hover:text-red-300`} disabled={ocupado}
-                    onClick={() => recusar(c)}>
-                    Recusar
-                  </button>
-                  <button type="button" className={acaoTexto} disabled={ocupado} onClick={() => setRecusando(null)}>
-                    Voltar
-                  </button>
-                </p>
-              ) : (
-                <div className="mt-4 flex flex-wrap items-center gap-5">
-                  <Button disabled={ocupado || falta} onClick={() => aceitar(c)}>Aceitar convite</Button>
-                  <button type="button" className={acaoTexto} disabled={ocupado}
-                    onClick={() => { setAviso(null); setRecusando(c.convite_id); }}>
-                    Recusar
-                  </button>
-                </div>
-              )}
-              {falta && <p className="mt-2 text-xs text-zinc-500">Crie sua senha primeiro.</p>}
-              {avisoDa(c.convite_id)}
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
+            ) : (
+              <div className="mt-4 flex flex-wrap items-center gap-5">
+                <Button disabled={ocupado || falta} aria-label={`Aceitar o convite de ${c.academia_nome}`}
+                  onClick={() => aceitar(c)}>
+                  Aceitar convite
+                </Button>
+                <button type="button" className={acaoTexto} disabled={ocupado}
+                  aria-label={`Recusar o convite de ${c.academia_nome}`}
+                  onClick={() => { setAviso(null); setRecusando(c.convite_id); }}>
+                  Recusar
+                </button>
+              </div>
+            )}
+            {falta && <p className="mt-2 text-xs text-zinc-500">Crie sua senha primeiro.</p>}
+            {avisoDa(c.convite_id)}
+          </li>
+        ))}
+      </ul>
+    );
 
   return (
     <Coluna>
       <h1 className="mb-8 text-sm font-semibold text-zinc-400">Seus convites</h1>
       {avisoDa("geral")}
       {falta ? (
-        <ol className="space-y-10">
+        <ol className="mt-4 space-y-10">
           <Etapa numero={1} titulo="Crie sua senha">
-            <FormSenha
-              ocupado={ocupado}
-              aoSalvar={async (senha) => {
-                setOcupado(true);
-                setAviso(null);
-                const res = await definirSenha(senha);
-                setOcupado(false);
-                if (res.sucesso) {
-                  setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: false } : e));
-                  setAviso({ linha: "geral", tipo: "ok", texto: "Senha salva. Agora é só aceitar o convite." });
-                } else {
-                  setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
-                }
-              }}
-            />
-            {avisoDa("senha")}
+            <FormSenha ocupado={ocupado} erroDoServidor={aviso?.linha === "senha" ? aviso.texto : null}
+              aoEditar={() => { if (aviso?.linha === "senha") setAviso(null); }} aoSalvar={salvarSenha} />
           </Etapa>
           <Etapa numero={2} titulo="Aceite o convite">{listaDeConvites}</Etapa>
         </ol>
       ) : (
-        listaDeConvites
+        <div className="mt-4">{listaDeConvites}</div>
       )}
+      <button type="button" className={`${acaoTexto} mt-10`} onClick={aoIrParaPainel}>
+        Ir para o painel
+      </button>
     </Coluna>
   );
 };
@@ -231,34 +286,48 @@ const Etapa: React.FC<{ numero: number; titulo: string; children: React.ReactNod
   </li>
 );
 
-const FormSenha: React.FC<{ ocupado: boolean; aoSalvar: (senha: string) => void }> = ({ ocupado, aoSalvar }) => {
+const FormSenha: React.FC<{
+  ocupado: boolean;
+  erroDoServidor: string | null;
+  aoEditar: () => void;
+  aoSalvar: (senha: string) => void;
+}> = ({ ocupado, erroDoServidor, aoEditar, aoSalvar }) => {
   const [senha, setSenha] = useState("");
   const [confirmacao, setConfirmacao] = useState("");
   const [erro, setErro] = useState<string | null>(null);
+  // Um erro por vez: o da validação local, senão o do servidor.
+  const mensagem = erro ?? erroDoServidor;
+  const descricao = mensagem ? "convite-senha-ajuda convite-senha-erro" : "convite-senha-ajuda";
   return (
     <form
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
+        if (ocupado) return;
         const problema = validarSenha(senha, confirmacao);
         setErro(problema);
+        aoEditar();
         if (!problema) aoSalvar(senha);
       }}
     >
       <div className="flex flex-wrap gap-3">
         <div className="space-y-1.5">
           <Label htmlFor="convite-senha">Senha</Label>
-          <Input id="convite-senha" type="password" autoComplete="new-password" value={senha}
-            onChange={(e) => setSenha(e.target.value)} className="w-56 max-w-full" />
+          <Input id="convite-senha" type="password" autoComplete="new-password" value={senha} disabled={ocupado}
+            aria-invalid={mensagem ? true : undefined} aria-describedby={descricao}
+            onChange={(e) => { setSenha(e.target.value); setErro(null); aoEditar(); }} className="w-56 max-w-full" />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="convite-senha-confirmacao">Repita a senha</Label>
           <Input id="convite-senha-confirmacao" type="password" autoComplete="new-password" value={confirmacao}
-            onChange={(e) => setConfirmacao(e.target.value)} className="w-56 max-w-full" />
+            disabled={ocupado} aria-invalid={mensagem ? true : undefined} aria-describedby={descricao}
+            onChange={(e) => { setConfirmacao(e.target.value); setErro(null); aoEditar(); }} className="w-56 max-w-full" />
         </div>
       </div>
-      <p className="text-xs text-zinc-500">Pelo menos 8 caracteres. É com ela que você entra no painel.</p>
-      {erro && <p role="alert" className="text-sm text-red-400">{erro}</p>}
+      <p id="convite-senha-ajuda" className="text-xs text-zinc-500">
+        Pelo menos 8 caracteres. É com ela que você entra no painel.
+      </p>
+      {mensagem && <p id="convite-senha-erro" role="alert" className="text-sm text-red-400">{mensagem}</p>}
       <Button type="submit" disabled={ocupado}>Salvar senha</Button>
     </form>
   );

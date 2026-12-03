@@ -35,26 +35,26 @@ describe("Painel: /painel/convites", () => {
 
   it("mostra o convite como frase, com a validade, e aceita", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
-    const aceitar = vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: true });
+    const aceitar = vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
     const { aoAceitar } = montar();
 
     expect(await screen.findByText("Academia Leão quer você na equipe como professor.")).toBeInTheDocument();
     expect(screen.getByText("O convite vale até 9 de dezembro.")).toBeInTheDocument();
     expect(screen.queryByText("Crie sua senha")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar convite" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Aceitar o convite/ }));
     await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
     expect(aceitar).toHaveBeenCalledWith("c1");
   });
 
   it("conta marcada para definir senha: etapa 1 antes, aceite só depois da senha salva", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
-    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: true });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
     montar();
 
     expect(await screen.findByRole("heading", { name: "Crie sua senha" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Aceite o convite" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Aceitar convite" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
 
     // Validação local antes de chamar a função.
     fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "senha-forte-1" } });
@@ -69,7 +69,7 @@ describe("Painel: /painel/convites", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Senha salva."));
     expect(definir).toHaveBeenCalledWith("senha-forte-1");
     expect(screen.queryByRole("heading", { name: "Crie sua senha" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Aceitar convite" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeEnabled();
   });
 
   it("recusa da senha pelo servidor aparece pelo hint", async () => {
@@ -86,7 +86,7 @@ describe("Painel: /painel/convites", () => {
     fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Muitas tentativas"));
-    expect(screen.getByRole("button", { name: "Aceitar convite" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
   });
 
   it("aceite recusado por senha_pendente traz de volta a etapa da senha", async () => {
@@ -98,7 +98,7 @@ describe("Painel: /painel/convites", () => {
     });
     const { aoAceitar } = montar();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Aceitar convite" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
     expect(await screen.findByRole("heading", { name: "Crie sua senha" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Crie sua senha antes de aceitar.");
     expect(aoAceitar).not.toHaveBeenCalled();
@@ -113,20 +113,20 @@ describe("Painel: /painel/convites", () => {
     });
     montar();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Aceitar convite" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("entre pelo link que chegou no seu e-mail");
   });
 
   it("recusar pede confirmação e recarrega a lista", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
-    const recusar = vi.spyOn(lib, "recusarConvite").mockResolvedValue({ sucesso: true });
+    const recusar = vi.spyOn(lib, "recusarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
     montar();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Recusar" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Recusar o convite/ }));
     expect(screen.getByText(/Recusar o convite de Academia Leão\?/)).toBeInTheDocument();
     vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
     const lista = screen.getByRole("list", { name: "Convites pendentes" });
-    fireEvent.click(within(lista).getByRole("button", { name: "Recusar" }));
+    fireEvent.click(within(lista).getByRole("button", { name: /^Confirmar a recusa/ }));
 
     await waitFor(() => expect(screen.getByText("Nenhum convite pendente para o seu e-mail.")).toBeInTheDocument());
     expect(recusar).toHaveBeenCalledWith("c1");
@@ -140,5 +140,42 @@ describe("Painel: /painel/convites", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Ir para o painel" }));
     expect(aoIrParaPainel).toHaveBeenCalled();
+  });
+
+  it("convite que não vale mais sai da lista e o aviso fica no topo", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
+      sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais. Peça um novo à academia.",
+    });
+    montar();
+
+    const aceitar = await screen.findByRole("button", { name: /^Aceitar o convite/ });
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    fireEvent.click(aceitar);
+
+    await waitFor(() => expect(screen.getByText("Nenhum convite pendente para o seu e-mail.")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent("Este convite não vale mais.");
+  });
+
+  it("aceite sem a sessão renovada não abre o painel e explica o que fazer", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: false });
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saia e entre de novo");
+    expect(aoAceitar).not.toHaveBeenCalled();
+  });
+
+  it("sessão recusada pelo servidor leva à tela sem sessão", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: false, hint: "sem_sessao", mensagem: "Sua sessão terminou." });
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    expect(await screen.findByText(/abra o link que chegou no seu e-mail/)).toBeInTheDocument();
   });
 });

@@ -26,13 +26,11 @@ begin
 end
 $$;
 
--- 2. Troca o check mantendo o nome, que criar_academia usa para devolver
---    slug_reservado. O add constraint confere todas as linhas sob trava
+-- 2. Troca o check num comando só, mantendo o nome, que criar_academia usa
+--    para devolver slug_reservado. O add constraint confere todas as linhas sob trava
 --    exclusiva da tabela, então uma academia criada depois do passo 1
 --    também é conferida.
 alter table public.academias
-  drop constraint academias_slug_nao_reservado;
-
-alter table public.academias
+  drop constraint academias_slug_nao_reservado,
   add constraint academias_slug_nao_reservado
   check (slug not in ('painel', 'portal', 'api', 'admin', 'entrar', 'assets', 'convites'));

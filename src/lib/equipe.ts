@@ -174,12 +174,17 @@ export async function convidar(academiaId: string, email: string, papel: PapelEq
 
 export async function cancelarConvite(conviteId: string): Promise<Resultado> {
   if (!supabase) return { sucesso: false, mensagem: "O painel precisa de conexão com o servidor." };
-  const { error } = await supabase.rpc("cancelar_convite", { p_convite_id: conviteId });
-  if (error) return { sucesso: false, mensagem: mensagemDoHint(hintDoPostgrest(error)) };
-  return { sucesso: true };
+  try {
+    const { error } = await supabase.rpc("cancelar_convite", { p_convite_id: conviteId });
+    if (error) return { sucesso: false, mensagem: mensagemDoHint(hintDoPostgrest(error)) };
+    return { sucesso: true };
+  } catch {
+    return { sucesso: false, mensagem: MSG_FALHA };
+  }
 }
 
-const MSG_SEM_LINHA = "Não foi possível alterar: o membro não está mais nesta academia, ou seu papel não permite.";
+const MSG_SEM_LINHA =
+  "Não foi possível alterar: o membro não está mais nesta academia, ou seu papel (ou a assinatura da academia) não permite.";
 
 async function alterarMembro(
   academiaId: string,
@@ -187,13 +192,19 @@ async function alterarMembro(
   mudanca: { papel: PapelEquipe } | { ativo: boolean }
 ): Promise<Resultado> {
   if (!supabase) return { sucesso: false, mensagem: "O painel precisa de conexão com o servidor." };
-  const { data, error } = await supabase
-    .from("membros_academia")
-    .update(mudanca)
-    .eq("academia_id", academiaId)
-    .eq("user_id", userId)
-    .select("user_id")
-    .maybeSingle();
+  let resposta;
+  try {
+    resposta = await supabase
+      .from("membros_academia")
+      .update(mudanca)
+      .eq("academia_id", academiaId)
+      .eq("user_id", userId)
+      .select("user_id")
+      .maybeSingle();
+  } catch {
+    return { sucesso: false, mensagem: MSG_FALHA };
+  }
+  const { data, error } = resposta;
   if (error) {
     const hint = hintDoPostgrest(error);
     if (hint) return { sucesso: false, mensagem: mensagemDoHint(hint) };

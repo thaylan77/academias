@@ -448,7 +448,7 @@ describe("Painel da equipe: convites", () => {
     expect(screen.queryByText("Painel da equipe")).not.toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Convites (1)" })).toHaveAttribute("href", "/painel/convites");
 
-    fireEvent.click(screen.getByRole("button", { name: "Ver seus convites" }));
+    fireEvent.click(screen.getByRole("link", { name: "Ver seus convites" }));
     expect(await screen.findByText("Academia Alpha quer você na equipe como professor.")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/painel/convites");
   });
@@ -482,11 +482,11 @@ describe("Painel da equipe: convites", () => {
     vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("user-novo");
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([{ ...CONVITE, academia_id: "b", academia_nome: "Academia Beta" }]);
-    vi.spyOn(convites, "aceitarConvite").mockResolvedValue({ sucesso: true });
+    vi.spyOn(convites, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
     abrir("/painel/convites");
     render(<PainelApp />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Aceitar convite" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "Academia Beta" })).toBeInTheDocument());
     expect(window.location.pathname).toBe("/painel/beta");
     expect(localStorage.getItem("honorteam.painel.academia")).toBe("beta");
@@ -520,5 +520,31 @@ describe("Painel da equipe: convites", () => {
     const menuB = await screen.findByRole("navigation", { name: "Menu do painel" });
     expect(within(menuB).queryByRole("link", { name: "Equipe" })).not.toBeInTheDocument();
     await waitFor(() => expect(window.location.pathname).toBe("/painel/beta"));
+  });
+
+  it("/painel/convites abre mesmo quando as academias não carregam", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockRejectedValue(new Error("rede"));
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    expect(await screen.findByText("Academia Alpha quer você na equipe como professor.")).toBeInTheDocument();
+  });
+
+  it("o contador do cabeçalho é relido ao voltar dos convites", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("link", { name: "Convites (1)" }));
+    expect(await screen.findByText("Academia Alpha quer você na equipe como professor.")).toBeInTheDocument();
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([]);
+    fireEvent.click(screen.getByRole("button", { name: "Ir para o painel" }));
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("link", { name: /Convites \(/ })).not.toBeInTheDocument());
   });
 });

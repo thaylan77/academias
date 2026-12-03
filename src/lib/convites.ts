@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { PapelEquipe, hintDaFuncao } from "./equipe";
+import { isErroAutenticacao } from "./rpc-errors";
 
 /**
  * Tela /painel/convites (docs/specs/convite-membros.md, seção 5): os convites
@@ -21,16 +22,27 @@ export type SituacaoDaConta =
   | { sessao: false }
   | { sessao: true; definirSenha: boolean };
 
-/** Há sessão neste navegador? E a conta está marcada para definir senha? */
+/**
+ * Há sessão neste navegador? E a conta está marcada para definir senha?
+ * Sessão que o Auth recusa (revogada, vencida) conta como sem sessão: a
+ * tela pede o link de novo. Falha de rede ou do servidor é erro.
+ */
 export async function situacaoDaConta(): Promise<SituacaoDaConta> {
   if (!supabase) return { sessao: false };
   const { data, error } = await supabase.auth.getSession();
-  if (error) throw error;
+  if (error) {
+    if (isErroAutenticacao(error)) return { sessao: false };
+    throw error;
+  }
   if (!data.session) return { sessao: false };
   // O app_metadata do token pode estar defasado: a marca vem do Auth.
   const { data: auth, error: erroUsuario } = await supabase.auth.getUser();
-  if (erroUsuario) throw erroUsuario;
-  return { sessao: true, definirSenha: auth.user?.app_metadata?.definir_senha === true };
+  if (erroUsuario) {
+    if (isErroAutenticacao(erroUsuario)) return { sessao: false };
+    throw erroUsuario;
+  }
+  if (!auth.user) return { sessao: false };
+  return { sessao: true, definirSenha: auth.user.app_metadata?.definir_senha === true };
 }
 
 export async function listarMeusConvites(): Promise<MeuConvite[]> {
@@ -59,13 +71,17 @@ export function validarSenha(senha: string, confirmacao: string): string | null 
   return null;
 }
 
-export type Resultado = { sucesso: true } | { sucesso: false; mensagem: string; hint: string | null };
+// `sessaoRenovada`: o token novo chegou (o vínculo aceito só vale para token
+// emitido depois do marco vale_a_partir).
+export type Resultado =
+  | { sucesso: true; sessaoRenovada: boolean }
+  | { sucesso: false; mensagem: string; hint: string | null };
 
 const MSG_FALHA = "Não foi possível concluir. Verifique a conexão e tente de novo.";
 
 const MENSAGEM_DO_HINT: Record<string, string> = {
   // senha (concluir-senha)
-  dados_invalidos: "A senha precisa ter de 8 a 72 caracteres.",
+  dados_invalidos: "A senha precisa de pelo menos 8 caracteres e não pode ser longa demais.",
   senha_repetida: "Essa já é a sua senha atual. Escolha outra.",
   senha_nao_verificavel: "Não foi possível conferir a senha atual da conta. Use \"Esqueci a senha\" no login.",
   mfa_necessario: "Sua conta usa verificação em duas etapas. Conclua a verificação antes de definir a senha.",
@@ -90,16 +106,19 @@ function hintDoPostgrest(error: { hint?: unknown } | null): string | null {
 
 /**
  * Renova o token: a prova de senha e o aceite movem o marco do vínculo
- * (vale_a_partir), e só token emitido depois dele vale.
+ * (vale_a_partir), e só token emitido depois dele vale. Tenta duas vezes.
  */
 async function renovarSessao(): Promise<boolean> {
   if (!supabase) return false;
-  try {
-    const { error } = await supabase.auth.refreshSession();
-    return !error;
-  } catch {
-    return false;
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    try {
+      const { error } = await supabase.auth.refreshSession();
+      if (!error) return true;
+    } catch {
+      /* tenta de novo */
+    }
   }
+  return false;
 }
 
 export async function definirSenha(senha: string): Promise<Resultado> {
@@ -110,23 +129,28 @@ export async function definirSenha(senha: string): Promise<Resultado> {
   } catch {
     return falha(null);
   }
-  // A senha já está gravada: uma falha na renovação não a desfaz, e a
-  // renovação automática do cliente traz o token novo depois.
-  await renovarSessao();
-  return { sucesso: true };
+  // A senha já está gravada: uma falha na renovação não a desfaz.
+  return { sucesso: true, sessaoRenovada: await renovarSessao() };
 }
 
 export async function aceitarConvite(conviteId: string): Promise<Resultado> {
   if (!supabase) return falha(null);
-  const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId });
-  if (error) return falha(hintDoPostgrest(error));
-  await renovarSessao();
-  return { sucesso: true };
+  try {
+    const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId });
+    if (error) return falha(hintDoPostgrest(error));
+  } catch {
+    return falha(null);
+  }
+  return { sucesso: true, sessaoRenovada: await renovarSessao() };
 }
 
 export async function recusarConvite(conviteId: string): Promise<Resultado> {
   if (!supabase) return falha(null);
-  const { error } = await supabase.rpc("recusar_convite", { p_convite_id: conviteId });
-  if (error) return falha(hintDoPostgrest(error));
-  return { sucesso: true };
+  try {
+    const { error } = await supabase.rpc("recusar_convite", { p_convite_id: conviteId });
+    if (error) return falha(hintDoPostgrest(error));
+  } catch {
+    return falha(null);
+  }
+  return { sucesso: true, sessaoRenovada: true };
 }

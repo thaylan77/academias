@@ -62,20 +62,35 @@ export const EquipeSecao: React.FC = () => {
   const [aviso, setAviso] = useState<Aviso | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const geracao = useRef(0);
+  // Trava síncrona: dois cliques antes do próximo render não disparam duas ações.
+  const emAndamento = useRef(false);
 
   const gere = podeGerirEquipe(academia.papel, academia.ativa);
   const pode = (papelDoAlvo: string) => gere && podeAgirSobre(academia.papel, papelDoAlvo);
 
-  const carregar = useCallback(() => {
-    const minha = ++geracao.current;
-    Promise.all([listarEquipe(academia.academia_id), listarConvitesPendentes(academia.academia_id), usuarioDaSessao()])
-      .then(([membros, convites, eu]) => {
+  // Com `manterSeFalhar` (recarga depois de uma ação), uma falha não troca o
+  // quadro já carregado pelo erro: só avisa no topo.
+  const carregar = useCallback(
+    async (manterSeFalhar = false) => {
+      const minha = ++geracao.current;
+      try {
+        const [membros, convites, eu] = await Promise.all([
+          listarEquipe(academia.academia_id),
+          listarConvitesPendentes(academia.academia_id),
+          usuarioDaSessao(),
+        ]);
         if (minha === geracao.current) setDados({ membros, convites, eu });
-      })
-      .catch(() => {
-        if (minha === geracao.current) setDados("erro");
-      });
-  }, [academia.academia_id]);
+      } catch {
+        if (minha !== geracao.current) return;
+        if (manterSeFalhar) {
+          setAviso({ linha: "geral", tipo: "erro", texto: "Não foi possível atualizar a lista. Recarregue a página." });
+        } else {
+          setDados("erro");
+        }
+      }
+    },
+    [academia.academia_id]
+  );
 
   useEffect(() => {
     carregar();
@@ -84,19 +99,32 @@ export const EquipeSecao: React.FC = () => {
     };
   }, [carregar]);
 
-  // Executa uma ação, mostra o resultado na linha e recarrega o quadro.
-  const executar = async (linha: string, acao: () => Promise<Resultado>, textoOk: string) => {
+  /**
+   * Executa uma ação, recarrega o quadro e mostra o resultado na linha (ou
+   * no topo, se a linha saiu do quadro). Uma ação por vez, e os botões
+   * sempre voltam no fim. Alterar o próprio vínculo muda o que este login vê
+   * no painel: a página recarrega para reler o papel.
+   */
+  const executar = async (linha: string, acao: () => Promise<Resultado>, textoOk: string, proprio = false) => {
+    if (emAndamento.current) return;
+    emAndamento.current = true;
     setOcupado(true);
     setAviso(null);
-    const res = await acao();
-    setOcupado(false);
-    if (res.sucesso) {
-      setAberta(null);
-      setAviso({ linha, tipo: "ok", texto: textoOk });
-    } else {
-      setAviso({ linha, tipo: "erro", texto: res.mensagem });
+    try {
+      const res = await acao();
+      if (res.sucesso && proprio) {
+        window.location.reload();
+        return;
+      }
+      if (res.sucesso) setAberta(null);
+      await carregar(true);
+      setAviso(res.sucesso ? { linha, tipo: "ok", texto: textoOk } : { linha, tipo: "erro", texto: res.mensagem });
+    } catch {
+      setAviso({ linha, tipo: "erro", texto: "Não foi possível concluir. Verifique a conexão e tente de novo." });
+    } finally {
+      emAndamento.current = false;
+      setOcupado(false);
     }
-    carregar();
   };
 
   if (dados === null) {
@@ -108,7 +136,7 @@ export const EquipeSecao: React.FC = () => {
         <Alert variant="destructive" role="alert">
           <AlertDescription>Não foi possível carregar a equipe. Verifique a conexão e tente de novo.</AlertDescription>
         </Alert>
-        <Button variant="outline" size="sm" onClick={() => { setDados(null); carregar(); }}>
+        <Button variant="outline" size="sm" onClick={() => { setDados(null); void carregar(); }}>
           Tentar de novo
         </Button>
       </div>
@@ -121,6 +149,15 @@ export const EquipeSecao: React.FC = () => {
   const totens = dados.membros.filter((m) => m.papel === "totem");
   const validos = dados.convites.filter((c) => conviteValido(c, agora));
   const semEfeito = dados.convites.filter((c) => !conviteValido(c, agora));
+
+  // Linhas que estão no quadro: aviso de uma linha que saiu (convite
+  // cancelado, membro que não está mais na academia) aparece no topo.
+  const presentes = new Set<string>([
+    ...dados.membros.filter((m) => m.papel !== "totem").map((m) => `membro:${m.user_id}`),
+    ...dados.convites.map((c) => `convite:${c.id}`),
+    ...(gere ? papeisQueAtribui(academia.papel).map((p) => `convidar:${p}`) : []),
+  ]);
+  const avisoNoTopo = aviso && !presentes.has(aviso.linha) ? aviso : null;
 
   const avisoDa = (linha: string) =>
     aviso && aviso.linha === linha ? (
@@ -140,40 +177,46 @@ export const EquipeSecao: React.FC = () => {
     const ehEu = m.user_id === dados.eu;
     const editando = aberta?.tipo === "papel" && aberta.userId === m.user_id;
     const confirmando = aberta?.tipo === "desativar" && aberta.userId === m.user_id;
+    const alvo = m.email ?? "membro sem e-mail confirmado";
+    // Controle aberto só vale enquanto o papel ainda pode agir sobre o membro.
+    const podeAqui = pode(m.papel);
     return (
       <li key={linha} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <span className="text-sm text-zinc-100 break-all">
           {email(m)}
           {ehEu && <span className="text-zinc-500"> (você)</span>}
         </span>
-        {pode(m.papel) && !editando && !confirmando && (
+        {podeAqui && !editando && !confirmando && (
           <span className="flex gap-3">
-            <button type="button" className={acaoTexto} disabled={ocupado}
+            <button type="button" className={acaoTexto} disabled={ocupado} aria-label={`Trocar o papel de ${alvo}`}
               onClick={() => { setAviso(null); setAberta({ tipo: "papel", userId: m.user_id }); }}>
               Trocar papel
             </button>
-            <button type="button" className={acaoTexto} disabled={ocupado}
+            <button type="button" className={acaoTexto} disabled={ocupado} aria-label={`Desativar ${alvo}`}
               onClick={() => { setAviso(null); setAberta({ tipo: "desativar", userId: m.user_id }); }}>
               Desativar
             </button>
           </span>
         )}
-        {editando && (
+        {podeAqui && editando && (
           <TrocaDePapel
+            key={m.papel}
+            alvo={alvo}
             atual={m.papel as PapelEquipe}
             opcoes={papeisQueAtribui(academia.papel)}
             ocupado={ocupado}
             aoVoltar={() => setAberta(null)}
             aoSalvar={(papel) =>
-              executar(linha, () => trocarPapel(academia.academia_id, m.user_id, papel), `Papel trocado para ${ROTULO_PAPEL[papel]}.`)
+              executar(linha, () => trocarPapel(academia.academia_id, m.user_id, papel), `Papel trocado para ${ROTULO_PAPEL[papel]}.`, ehEu)
             }
           />
         )}
-        {confirmando && (
+        {podeAqui && confirmando && (
           <span className="flex flex-wrap items-baseline gap-3 text-xs text-zinc-300">
             {ehEu ? "Tirar você mesmo da equipe?" : "Tirar da equipe?"}
-            <button type="button" className={`${acaoTexto} text-red-400 hover:text-red-300`} disabled={ocupado}
-              onClick={() => executar(linha, () => definirAtivo(academia.academia_id, m.user_id, false), "Membro desativado.")}>
+            <button type="button" autoFocus className={`${acaoTexto} text-red-400 hover:text-red-300`} disabled={ocupado}
+              aria-label={`Confirmar: desativar ${alvo}`}
+              onClick={() => executar(linha, () => definirAtivo(academia.academia_id, m.user_id, false), "Membro desativado.", ehEu)}>
               Desativar
             </button>
             <button type="button" className={acaoTexto} disabled={ocupado} onClick={() => setAberta(null)}>
@@ -201,10 +244,11 @@ export const EquipeSecao: React.FC = () => {
         {pode(c.papel) && (
           <span className="flex gap-3">
             <button type="button" className={acaoTexto} disabled={ocupado}
+              aria-label={`${valido ? "Reenviar o convite de" : "Convidar de novo"} ${c.email}`}
               onClick={() => executar(linha, () => convidar(academia.academia_id, c.email, c.papel), MSG_CONVITE_CRIADO)}>
               {valido ? "Reenviar" : "Convidar de novo"}
             </button>
-            <button type="button" className={acaoTexto} disabled={ocupado}
+            <button type="button" className={acaoTexto} disabled={ocupado} aria-label={`Cancelar o convite de ${c.email}`}
               onClick={() => executar(linha, () => cancelarConvite(c.id), "Convite cancelado.")}>
               Cancelar
             </button>
@@ -244,6 +288,12 @@ export const EquipeSecao: React.FC = () => {
     <div>
       <h2 className="text-lg font-bold text-white">Equipe</h2>
       <p className="mb-4 text-xs text-zinc-500">Quem entra no painel desta academia, e com qual papel.</p>
+      {avisoNoTopo && (
+        <p role={avisoNoTopo.tipo === "erro" ? "alert" : "status"}
+          className={`mb-4 text-sm ${avisoNoTopo.tipo === "erro" ? "text-red-400" : "text-emerald-400"}`}>
+          {avisoNoTopo.texto}
+        </p>
+      )}
 
       {GRUPOS.map(({ papel, titulo }) => {
         const membros = ativos.filter((m) => m.papel === papel);
@@ -283,7 +333,8 @@ export const EquipeSecao: React.FC = () => {
                 </span>
                 {pode(m.papel) && (
                   <button type="button" className={acaoTexto} disabled={ocupado}
-                    onClick={() => executar(linha, () => definirAtivo(academia.academia_id, m.user_id, true), "Membro reativado.")}>
+                    aria-label={`Reativar ${m.email ?? "membro sem e-mail confirmado"}`}
+                    onClick={() => executar(linha, () => definirAtivo(academia.academia_id, m.user_id, true), "Membro reativado.", m.user_id === dados.eu)}>
                     Reativar
                   </button>
                 )}
@@ -309,17 +360,20 @@ const Grupo: React.FC<{ titulo: string; children: React.ReactNode }> = ({ titulo
 };
 
 const TrocaDePapel: React.FC<{
+  alvo: string;
   atual: PapelEquipe;
   opcoes: PapelEquipe[];
   ocupado: boolean;
   aoVoltar: () => void;
   aoSalvar: (papel: PapelEquipe) => void;
-}> = ({ atual, opcoes, ocupado, aoVoltar, aoSalvar }) => {
+}> = ({ alvo, atual, opcoes, ocupado, aoVoltar, aoSalvar }) => {
   const [papel, setPapel] = useState<PapelEquipe>(atual);
   return (
     <span className="flex flex-wrap items-center gap-3">
       <select
-        aria-label="Novo papel"
+        aria-label={`Novo papel de ${alvo}`}
+        autoFocus
+        disabled={ocupado}
         value={papel}
         onChange={(e) => setPapel(e.target.value as PapelEquipe)}
         className="h-9 rounded-md border border-zinc-700 bg-zinc-900 px-2 text-sm text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
@@ -353,6 +407,7 @@ const FormConvite: React.FC<{
         type="email"
         required
         autoFocus
+        disabled={ocupado}
         aria-label={`E-mail do novo ${PAPEL_NA_FRASE[papel]}`}
         placeholder="e-mail"
         value={email}

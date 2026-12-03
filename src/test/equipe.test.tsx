@@ -57,8 +57,8 @@ describe("Painel: equipe", () => {
     const fora = await grupo("Fora da equipe");
     expect(fora).toHaveTextContent("pedro@x.test professor, inativo");
     expect(fora).toHaveTextContent("lia@x.test recepcionista, convite vencido");
-    expect(within(fora).getAllByRole("button", { name: "Reativar" })).toHaveLength(2);
-    expect(within(fora).getByRole("button", { name: "Convidar de novo" })).toBeInTheDocument();
+    expect(within(fora).getAllByRole("button", { name: /^Reativar/ })).toHaveLength(2);
+    expect(within(fora).getByRole("button", { name: /^Convidar de novo/ })).toBeInTheDocument();
   });
 
   it("o dono convida qualquer papel, inclusive dono", async () => {
@@ -78,12 +78,12 @@ describe("Painel: equipe", () => {
     expect(screen.getByRole("button", { name: "+ Convidar administrador" })).toBeInTheDocument();
 
     const fora = await grupo("Fora da equipe");
-    expect(within(fora).getAllByRole("button", { name: "Reativar" })).toHaveLength(1);
+    expect(within(fora).getAllByRole("button", { name: /^Reativar/ })).toHaveLength(1);
 
     // Trocar papel não oferece dono.
     const prof = await grupo("Professores");
-    fireEvent.click(within(prof).getAllByRole("button", { name: "Trocar papel" })[0]);
-    const opcoes = within(screen.getByRole("combobox", { name: "Novo papel" })).getAllByRole("option");
+    fireEvent.click(within(prof).getAllByRole("button", { name: /^Trocar o papel/ })[0]);
+    const opcoes = within(screen.getByRole("combobox", { name: /^Novo papel/ })).getAllByRole("option");
     expect(opcoes.map((o) => o.textContent)).toEqual(["Administração", "Professor", "Recepção"]);
   });
 
@@ -119,11 +119,11 @@ describe("Painel: equipe", () => {
     montar("dono");
 
     const prof = await grupo("Professores");
-    fireEvent.click(within(prof).getByRole("button", { name: "Reenviar" }));
+    fireEvent.click(within(prof).getByRole("button", { name: /^Reenviar o convite/ }));
     await waitFor(() => expect(within(prof).getByRole("alert")).toHaveTextContent("Espere um minuto"));
     expect(convidar).toHaveBeenCalledWith("acad-a", "ana@x.test", "professor");
 
-    fireEvent.click(within(prof).getByRole("button", { name: "Cancelar" }));
+    fireEvent.click(within(prof).getByRole("button", { name: /^Cancelar o convite/ }));
     await waitFor(() => expect(within(prof).getByRole("status")).toHaveTextContent("Convite cancelado."));
     expect(cancelar).toHaveBeenCalledWith("c-ana");
   });
@@ -133,10 +133,10 @@ describe("Painel: equipe", () => {
     montar("dono");
 
     const prof = await grupo("Professores");
-    fireEvent.click(within(prof).getAllByRole("button", { name: "Trocar papel" })[0]);
+    fireEvent.click(within(prof).getAllByRole("button", { name: /^Trocar o papel/ })[0]);
     const salvar = screen.getByRole("button", { name: "Salvar" });
     expect(salvar).toBeDisabled();
-    fireEvent.change(screen.getByRole("combobox", { name: "Novo papel" }), { target: { value: "admin" } });
+    fireEvent.change(screen.getByRole("combobox", { name: /^Novo papel/ }), { target: { value: "admin" } });
     fireEvent.click(salvar);
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Papel trocado para Administração."));
@@ -151,9 +151,9 @@ describe("Painel: equipe", () => {
     montar("dono");
 
     const dono = await grupo("Dono");
-    fireEvent.click(within(dono).getByRole("button", { name: "Desativar" }));
+    fireEvent.click(within(dono).getByRole("button", { name: /^Desativar/ }));
     expect(dono).toHaveTextContent("Tirar você mesmo da equipe?");
-    fireEvent.click(within(dono).getByRole("button", { name: "Desativar" }));
+    fireEvent.click(within(dono).getByRole("button", { name: /^Confirmar: desativar/ }));
 
     await waitFor(() => expect(within(dono).getByRole("alert")).toHaveTextContent("pelo menos um dono ativo"));
     expect(desativar).toHaveBeenCalledWith("acad-a", "u-dono", false);
@@ -165,6 +165,41 @@ describe("Painel: equipe", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar a equipe");
     fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await grupo("Professores")).toHaveTextContent("carla@x.test");
+  });
+
+  it("convite cancelado sai do quadro e o aviso vai para o topo", async () => {
+    vi.spyOn(lib, "cancelarConvite").mockResolvedValue({ sucesso: true });
+    montar("dono");
+
+    const prof = await grupo("Professores");
+    vi.spyOn(lib, "listarConvitesPendentes").mockResolvedValue(CONVITES.filter((c) => c.id !== "c-ana"));
+    fireEvent.click(within(prof).getByRole("button", { name: /^Cancelar o convite de ana/ }));
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Convite cancelado."));
+    expect(await grupo("Professores")).not.toHaveTextContent("ana@x.test");
+  });
+
+  it("exceção na ação libera os botões e mostra o erro", async () => {
+    vi.spyOn(lib, "cancelarConvite").mockRejectedValue(new Error("rede"));
+    montar("dono");
+
+    const prof = await grupo("Professores");
+    fireEvent.click(within(prof).getByRole("button", { name: /^Cancelar o convite de ana/ }));
+
+    await waitFor(() => expect(within(prof).getByRole("alert")).toHaveTextContent("Não foi possível concluir"));
+    expect(within(prof).getByRole("button", { name: /^Reenviar o convite de ana/ })).toBeEnabled();
+  });
+
+  it("falha ao recarregar depois de uma ação não apaga o quadro", async () => {
+    vi.spyOn(lib, "convidar").mockResolvedValue({ sucesso: true });
+    montar("dono");
+
+    const prof = await grupo("Professores");
+    vi.spyOn(lib, "listarEquipe").mockRejectedValue(new Error("rede"));
+    fireEvent.click(within(prof).getByRole("button", { name: /^Reenviar o convite de ana/ }));
+
+    await waitFor(() => expect(screen.getByText(/Não foi possível atualizar a lista/)).toBeInTheDocument());
     expect(await grupo("Professores")).toHaveTextContent("carla@x.test");
   });
 });

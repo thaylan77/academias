@@ -94,20 +94,20 @@ export const PainelApp: React.FC = () => {
 
   // Número de convites pendentes do login, para o link no cabeçalho.
   const [convitesPendentes, setConvitesPendentes] = useState(0);
-  // Academia a abrir quando a carga terminar (a do convite recém-aceito).
-  const destino = useRef<string | null>(null);
+  // Convite aceito: a tela espera a carga que abre a academia.
+  const [abrindoAceita, setAbrindoAceita] = useState(false);
+  const emConvites = ehCaminhoDeConvites(caminho);
 
-  const carregar = useCallback(() => {
+  // `alvo`: academia a abrir quando a carga terminar (a do convite recém-aceito).
+  const carregar = useCallback((alvo?: string) => {
     const minha = ++geracao.current;
-    listarMinhasAcademias()
+    return listarMinhasAcademias()
       .then(async (academias): Promise<Estado> => {
         if (academias.length) return { fase: "pronto", academias };
         return (await usuarioDaSessao()) ? { fase: "sem_equipe" } : { fase: "login" };
       })
       .then((novo) => {
         if (minha !== geracao.current) return;
-        const alvo = destino.current;
-        destino.current = null;
         const aceita = alvo && novo.fase === "pronto" ? novo.academias.find((a) => a.academia_id === alvo) : undefined;
         if (aceita) {
           guardarAcademia(aceita.slug);
@@ -140,7 +140,8 @@ export const PainelApp: React.FC = () => {
     return () => {
       vale = false;
     };
-  }, [estado]);
+    // Sair de /painel/convites relê: o login pode ter recusado ou aceitado lá.
+  }, [estado, emConvites]);
 
   useEffect(() => {
     carregar();
@@ -234,6 +235,29 @@ export const PainelApp: React.FC = () => {
     return res;
   };
 
+  // A tela de convites tem a própria carga: não depende das academias do
+  // painel (nem da falha ao carregá-las). A chave remonta a tela quando o
+  // login muda (saída ou entrada em outra aba), sem sobrar convites de outro.
+  if (emConvites && estado.fase !== "falha_ao_sair") {
+    const logado = estado.fase === "pronto" || estado.fase === "sem_equipe";
+    return (
+      <Moldura aoSair={logado ? sair : undefined}>
+        {abrindoAceita ? (
+          <p className="text-sm text-zinc-500" role="status">Abrindo a academia...</p>
+        ) : (
+          <ConvitesTela
+            key={String(usuarioAtual.current)}
+            aoIrParaPainel={() => navegar("/painel")}
+            aoAceitar={(academiaId) => {
+              setAbrindoAceita(true);
+              void carregar(academiaId).finally(() => setAbrindoAceita(false));
+            }}
+          />
+        )}
+      </Moldura>
+    );
+  }
+
   if (estado.fase === "carregando") {
     return <p className="py-16 text-center text-sm text-zinc-500" role="status">Carregando o painel...</p>;
   }
@@ -278,21 +302,6 @@ export const PainelApp: React.FC = () => {
     );
   }
 
-  if (ehCaminhoDeConvites(caminho)) {
-    return (
-      <Moldura aoSair={estado.fase === "login" ? undefined : sair}>
-        <ConvitesTela
-          aoIrParaPainel={() => navegar("/painel")}
-          aoAceitar={(academiaId) => {
-            destino.current = academiaId;
-            setEstado({ fase: "carregando" });
-            carregar();
-          }}
-        />
-      </Moldura>
-    );
-  }
-
   if (estado.fase === "sem_equipe") {
     return (
       <Moldura aoSair={sair} convites={convitesPendentes} aoAbrirConvites={() => navegar(CAMINHO_CONVITES)}>
@@ -301,9 +310,17 @@ export const PainelApp: React.FC = () => {
           <p className="mt-3 text-sm text-zinc-300">
             Quando uma academia convidar você, o convite chega por e-mail e aparece em Seus convites.
           </p>
-          <Button className="mt-6" variant="outline" onClick={() => navegar(CAMINHO_CONVITES)}>
+          <a
+            href={CAMINHO_CONVITES}
+            onClick={(e) => {
+              if (!ehCliqueSimples(e)) return;
+              e.preventDefault();
+              navegar(CAMINHO_CONVITES);
+            }}
+            className="mt-6 inline-flex h-10 items-center rounded-lg border border-zinc-700 bg-zinc-900/50 px-4 text-sm font-medium hover:bg-zinc-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+          >
             Ver seus convites
-          </Button>
+          </a>
         </div>
       </Moldura>
     );
