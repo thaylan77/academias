@@ -51,6 +51,8 @@
 --      espera: a recusa é recusada e o convite fica pendente.
 --   AE. a senha de um dono que entrou por convite muda (fora do fluxo)
 --      enquanto ele altera a equipe: a alteração espera e é recusada.
+--   AF. o convite vence enquanto o worker espera a trava do endereço para
+--      assumir a reserva: a reserva é liberada sem tentativa.
 --   AB. o aceite de quem já tem um vínculo inativo e uma edição direta desse
 --      vínculo pela secretaria, com a academia travada por uma terceira
 --      transação: as duas terminam, sem deadlock.
@@ -61,7 +63,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 create extension if not exists dblink with schema extensions;
-select plan(120);
+select plan(124);
 
 create function pg_temp.conexao(p_nome text) returns text language sql as $$
   select format('host=%s port=%s dbname=%s user=postgres password=postgres application_name=%s',
@@ -261,10 +263,13 @@ select extensions.dblink_exec('prep', $f$
     ('e7d00000-0000-4000-8000-0000000002cb', 'e7d00000-0000-4000-8000-00000000000b', 'liberar@concorre.test', 'professor',
      'e7d00000-0000-4000-8000-0000000000b2', now() + interval '7 days',
      '2026-11-23 10:00:00+00', array['2026-11-23 10:00:00+00'::timestamptz]);
-  insert into public.convites_envios (id, email, convite_id, reservado_em) values
+  -- Reservas já assumidas pelo worker (tentativa_em): o job que libera as
+  -- abandonadas, a cada minuto, não mexe nelas durante o teste.
+  insert into public.convites_envios (id, email, convite_id, reservado_em, tentativa_em) values
     ('e7d00000-0000-4000-8000-0000000003cb', 'liberar@concorre.test', 'e7d00000-0000-4000-8000-0000000002cb',
-     '2026-11-23 10:00:00+00'),
-    ('e7d00000-0000-4000-8000-0000000003cc', 'expurgo@concorre.test', null, now() - interval '4 days');
+     '2026-11-23 10:00:00+00', '2026-11-23 10:00:01+00'),
+    ('e7d00000-0000-4000-8000-0000000003cc', 'expurgo@concorre.test', null, now() - interval '4 days',
+     now() - interval '4 days');
   insert into public.convites_equipe (id, academia_id, email, papel, convidado_por, expira_em) values
     ('e7d00000-0000-4000-8000-0000000002cc', 'e7d00000-0000-4000-8000-00000000000b', 'u9@concorre.test', 'recepcao',
      'e7d00000-0000-4000-8000-0000000000b2', now() + interval '7 days'),
@@ -890,6 +895,33 @@ select matches(pg_temp.resultado_s2(), 'HINT: +sem_permissao', 'AE: com a prova 
 select is((select papel from public.membros_academia
             where academia_id = 'e7d00000-0000-4000-8000-00000000000e' and user_id = 'e7d00000-0000-4000-8000-0000000000dd'),
   'professor', 'AE: o professor continua professor');
+
+-- ---------------------------------------------------------------------
+-- AF. Convite de O que vence em 2 s, com reserva em aberto; s1 segura a trava
+--     do endereço; s2 (o worker) tenta assumir e espera; o convite vence; s1
+--     confirma.
+-- ---------------------------------------------------------------------
+select extensions.dblink_exec('prep', $$
+  insert into public.convites_equipe (id, academia_id, email, papel, convidado_por, expira_em) values
+    ('e7d00000-0000-4000-8000-0000000002d5', 'e7d00000-0000-4000-8000-00000000000e', 'vence-espera@concorre.test',
+     'professor', 'e7d00000-0000-4000-8000-0000000000bd', clock_timestamp() + interval '2 seconds');
+  insert into public.convites_envios (id, email, convite_id, reservado_em) values
+    ('e7d00000-0000-4000-8000-0000000003cd', 'vence-espera@concorre.test', 'e7d00000-0000-4000-8000-0000000002d5', now())$$);
+select pg_temp.como('s2', 'service_role');
+select extensions.dblink_exec('s1', 'reset role');
+select extensions.dblink_exec('s1', $q$set request.jwt.claim.sub = ''; set request.jwt.claim.role = ''; set request.jwt.claims = ''$q$);
+select extensions.dblink_exec('s1', 'begin');
+select extensions.dblink_exec('s1', $q$do $d$ begin
+  perform pg_advisory_xact_lock(hashtextextended('convite_email:' || 'vence-espera@concorre.test', 0)); end $d$$q$);
+select is(extensions.dblink_send_query('s2', $$select public.assumir_envio_convite_interna('e7d00000-0000-4000-8000-0000000003cd')::text$$),
+  1, 'AF: o worker tenta assumir a reserva');
+select ok(pg_temp.s2_espera_s1(), 'AF: a tomada espera a trava do endereço');
+select pg_sleep(2.5);
+select extensions.dblink_exec('s1', 'commit');
+select is(pg_temp.resultado_s2(), 'ok', 'AF: a tomada termina sem erro');
+select is((select (liberado_em is not null)::text || '/' || (tentativa_em is not null)::text
+             from public.convites_envios where id = 'e7d00000-0000-4000-8000-0000000003cd'),
+  'true/false', 'AF: o convite venceu na espera: a reserva é liberada, sem tentativa (o Auth não é chamado)');
 
 -- ---------------------------------------------------------------------
 -- Limpeza.
