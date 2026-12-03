@@ -807,4 +807,25 @@ describe("Painel da equipe: convites", () => {
     expect(screen.getByRole("button", { name: "Atualizar a sessão" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Aceitar o convite de Academia Gama" })).toBeDisabled();
   });
+
+  it("aceite gravado com a resposta perdida e depois Voltar: não abre outra academia com a sessão antiga", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([{ ...CONVITE, academia_id: "b", academia_nome: "Academia Beta" }]);
+    vi.spyOn(convites, "aceitarConvite").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
+    vi.spyOn(convites, "aceiteGravado").mockResolvedValue(true);
+    const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(false);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText(/Convite de Academia Beta aceito, mas a sua sessão/)).toBeInTheDocument();
+    const antes = listar.mock.calls.length;
+
+    voltarPara("/painel/alpha");
+    expect(await screen.findByText(/O convite foi aceito, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
+    expect(renovar).toHaveBeenCalledWith("b");
+    expect(listar.mock.calls.length).toBe(antes);
+    expect(screen.queryByRole("heading", { name: "Academia Alpha" })).not.toBeInTheDocument();
+  });
 });

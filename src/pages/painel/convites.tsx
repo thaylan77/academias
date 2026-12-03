@@ -3,10 +3,12 @@ import {
   MeuConvite,
   Resultado,
   aceitarConvite,
+  aceiteGravado,
   definirSenha,
   listarMeusConvites,
   recusarConvite,
   renovarSessao,
+  senhaGravada,
   situacaoDaConta,
   validarSenha,
 } from "../../lib/convites";
@@ -210,6 +212,11 @@ export const ConvitesTela: React.FC<{
       let res!: Resultado;
       await gravando(async () => {
         res = await aceitarConvite(c.convite_id, c.academia_id);
+        // Resposta perdida: confere no servidor. Gravado (ou sem como conferir),
+        // segue como aceite sem a sessão renovada.
+        if (!res.sucesso && res.hint === null && (await aceiteGravado(c.academia_id).catch(() => true))) {
+          res = { sucesso: true, sessaoRenovada: false };
+        }
         return res.sucesso && !res.sessaoRenovada ? { academiaId: c.academia_id } : null;
       });
       if (res.sucesso) {
@@ -258,6 +265,9 @@ export const ConvitesTela: React.FC<{
       let res!: Resultado;
       await gravando(async () => {
         res = await definirSenha(senha);
+        if (!res.sucesso && res.hint === null && (await senhaGravada().catch(() => true))) {
+          res = { sucesso: true, sessaoRenovada: false };
+        }
         return res.sucesso && !res.sessaoRenovada ? {} : null;
       });
       if (res.sucesso) {

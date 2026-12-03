@@ -224,4 +224,42 @@ describe("Painel: /painel/convites", () => {
 
     expect(await screen.findByText(/abra o link que chegou no seu e-mail/)).toBeInTheDocument();
   });
+
+  it("aceite com a resposta perdida: confere no servidor e, gravado, pede para atualizar a sessão", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
+    const gravado = vi.spyOn(lib, "aceiteGravado").mockResolvedValue(true);
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText(/Convite de Academia Leão aceito, mas a sua sessão/)).toBeInTheDocument();
+    expect(gravado).toHaveBeenCalledWith("acad-leao");
+    expect(aoAceitar).not.toHaveBeenCalled();
+  });
+
+  it("aceite com a resposta perdida e nada gravado: mostra o erro e deixa tentar de novo", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
+    vi.spyOn(lib, "aceiteGravado").mockResolvedValue(false);
+    montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível concluir.");
+    expect(screen.queryByRole("button", { name: "Atualizar a sessão" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeEnabled();
+  });
+
+  it("senha com a resposta perdida, mas gravada: segue como senha salva sem a sessão renovada", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
+    vi.spyOn(lib, "senhaGravada").mockResolvedValue(true);
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    expect(await screen.findByText(/Senha salva, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+  });
 });

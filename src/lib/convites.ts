@@ -160,6 +160,35 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
   return false;
 }
 
+// Resposta perdida (falha sem hint: rede, ou erro sem corpo): a gravação pode
+// ter acontecido no servidor. Estas conferências dizem se aconteceu, para a
+// tela não tratar como "nada mudou" um aceite ou uma senha já gravados.
+
+/** O aceite chegou a gravar o vínculo de equipe nesta academia? */
+export async function aceiteGravado(academiaId: string): Promise<boolean> {
+  if (!supabase) return false;
+  const { data: sessao } = await supabase.auth.getSession();
+  const usuarioId = sessao?.session?.user.id;
+  if (!usuarioId) return false;
+  // A própria linha o login sempre lê, mesmo antes do marco vale_a_partir.
+  const { data, error } = await supabase
+    .from("membros_academia")
+    .select("academia_id, papel")
+    .eq("user_id", usuarioId)
+    .eq("academia_id", academiaId)
+    .eq("ativo", true);
+  if (error) throw error;
+  return (data ?? []).some((v) => PAPEIS_DA_EQUIPE.includes(v.papel));
+}
+
+/** A senha chegou a ser gravada? A concluir-senha tira a marca definir_senha. */
+export async function senhaGravada(): Promise<boolean> {
+  if (!supabase) return false;
+  const { data, error } = await supabase.auth.getUser();
+  if (error) throw error;
+  return data.user?.app_metadata?.definir_senha !== true;
+}
+
 export async function definirSenha(senha: string): Promise<Resultado> {
   if (!supabase) return falha(null);
   try {
