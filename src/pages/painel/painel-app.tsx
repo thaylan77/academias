@@ -82,7 +82,7 @@ type Estado =
   // Saiu de /painel/convites com a senha salva ou o convite aceito, mas a
   // sessão ainda não vale para os vínculos afetados: o painel só abre depois
   // de renovar (`academiaId`: o vínculo aceito; sem ele, todos).
-  | { fase: "sessao_pendente"; academiaId?: string; incerto?: true; tentouDeNovo?: true }
+  | { fase: "sessao_pendente"; academiaId?: string; conviteId?: string; incerto?: true; tentouDeNovo?: true }
   | { fase: "pronto"; academias: AcademiaDoMembro[] };
 
 export const PainelApp: React.FC = () => {
@@ -202,7 +202,11 @@ export const PainelApp: React.FC = () => {
       const fim = await concluirRenovacao(falta);
       if (fim === "ok") return resolvida();
       if (minha === geracao.current) {
-        setEstado({ fase: "sessao_pendente", academiaId: falta.academiaId, ...(fim === "incerto" ? { incerto: true as const } : {}) });
+        setEstado({
+          fase: "sessao_pendente",
+          academiaId: falta.academiaId,
+          ...(fim === "incerto" ? { conviteId: falta.conviteId, incerto: true as const } : {}),
+        });
       }
       return false;
     };
@@ -352,11 +356,11 @@ export const PainelApp: React.FC = () => {
   }
 
   if (estado.fase === "sessao_pendente") {
-    const { academiaId, incerto } = estado;
+    const { academiaId, conviteId, incerto } = estado;
     const tentarDeNovo = () => {
       const minha = ++geracao.current;
       setEstado({ fase: "carregando" });
-      void concluirRenovacao({ academiaId, ...(incerto ? { incerto } : {}) }).then((fim) => {
+      void concluirRenovacao({ academiaId, conviteId, ...(incerto ? { incerto } : {}) }).then((fim) => {
         if (minha !== geracao.current) return;
         if (fim === "ok") {
           gravacao.current = null;
@@ -364,7 +368,7 @@ export const PainelApp: React.FC = () => {
           return;
         }
         // Conferida e gravada, só falta a renovação: deixa de ser incerta.
-        setEstado({ fase: "sessao_pendente", academiaId, ...(fim === "incerto" ? { incerto } : {}), tentouDeNovo: true });
+        setEstado({ fase: "sessao_pendente", academiaId, ...(fim === "incerto" ? { conviteId, incerto } : {}), tentouDeNovo: true });
       });
     };
     return (
@@ -373,7 +377,7 @@ export const PainelApp: React.FC = () => {
           <p className="text-sm text-zinc-200">
             {incerto
               ? academiaId
-                ? "A conexão caiu e não deu para confirmar se o convite foi aceito. O painel abre depois de conferir."
+                ? "A conexão caiu durante o aceite do convite, e não deu para saber se ele foi gravado. O painel abre depois de tentar de novo."
                 : "A conexão caiu e não deu para confirmar se a senha foi salva. O painel abre depois de conferir."
               : academiaId
                 ? "O convite foi aceito, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."
@@ -381,7 +385,7 @@ export const PainelApp: React.FC = () => {
           </p>
           {estado.tentouDeNovo && (
             <p className="mt-2 text-sm text-red-400">
-              {incerto ? "Ainda não foi possível conferir. Verifique a conexão." : "Ainda não foi possível atualizar a sessão."}
+              {incerto ? "A conexão ainda não voltou. Tente de novo em instantes." : "Ainda não foi possível atualizar a sessão."}
             </p>
           )}
           <p className="mt-2 text-xs text-zinc-500">
@@ -389,7 +393,7 @@ export const PainelApp: React.FC = () => {
           </p>
         </div>
         <div className="flex justify-center gap-3 mt-6">
-          <Button onClick={tentarDeNovo}>{incerto ? "Conferir de novo" : "Atualizar a sessão"}</Button>
+          <Button onClick={tentarDeNovo}>{incerto ? "Tentar de novo" : "Atualizar a sessão"}</Button>
           <Button variant="outline" onClick={sair}>Sair deste aparelho</Button>
         </div>
       </Moldura>

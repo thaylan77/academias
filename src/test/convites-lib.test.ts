@@ -10,6 +10,7 @@ const falso = vi.hoisted(() => ({
   vinculos: vi.fn(),
   token: { valor: "" },
   usuario: vi.fn(),
+  rpc: vi.fn(),
 }));
 
 vi.mock("../lib/supabase", () => ({
@@ -19,6 +20,7 @@ vi.mock("../lib/supabase", () => ({
       getUser: falso.usuario,
       refreshSession: falso.refresh,
     },
+    rpc: falso.rpc,
     from: () => {
       // Consulta encadeada (.select().eq()...): qualquer número de filtros.
       const consulta = {
@@ -31,7 +33,7 @@ vi.mock("../lib/supabase", () => ({
   },
 }));
 
-import { aceiteGravado, renovarSessao, senhaGravada } from "../lib/convites";
+import { meuConviteAceito, renovarSessao, senhaGravada } from "../lib/convites";
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
 const antesDoMarco = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: null });
@@ -137,31 +139,22 @@ describe("convites: senhaGravada (resposta perdida da concluir-senha)", () => {
   });
 });
 
-describe("convites: aceiteGravado (resposta perdida do aceite)", () => {
-  beforeEach(() => {
-    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: 1 }] });
-    falso.vinculos.mockReset();
-  });
-  const vinculo = (v: Record<string, unknown>) =>
-    falso.vinculos.mockReturnValue([{ academia_id: "a", papel: "professor", verificado: true, sessao_do_aceite: "s1", ...v }]);
+describe("convites: meuConviteAceito (decide pelo id do convite)", () => {
+  beforeEach(() => falso.rpc.mockReset());
 
-  it("vínculo verificado pelo aceite desta sessão: gravado", async () => {
-    vinculo({});
-    expect(await aceiteGravado("a")).toBe(true);
+  it("consulta o convite pelo id na RPC meu_convite_aceito", async () => {
+    falso.rpc.mockResolvedValue({ data: true, error: null });
+    expect(await meuConviteAceito("c1")).toBe(true);
+    expect(falso.rpc).toHaveBeenCalledWith("meu_convite_aceito", { p_convite_id: "c1" });
   });
 
-  it("vínculo anterior ao convite, ainda não verificado: não gravado", async () => {
-    vinculo({ verificado: false, sessao_do_aceite: null });
-    expect(await aceiteGravado("a")).toBe(false);
+  it("não aceito por este login: false", async () => {
+    falso.rpc.mockResolvedValue({ data: false, error: null });
+    expect(await meuConviteAceito("c1")).toBe(false);
   });
 
-  it("vínculo verificado por um aceite de outra sessão: não gravado", async () => {
-    vinculo({ sessao_do_aceite: "s0" });
-    expect(await aceiteGravado("a")).toBe(false);
-  });
-
-  it("vínculo de aluno: não gravado", async () => {
-    vinculo({ papel: "aluno" });
-    expect(await aceiteGravado("a")).toBe(false);
+  it("falha na consulta: erro (a tela fica incerta)", async () => {
+    falso.rpc.mockResolvedValue({ data: null, error: new Error("rede") });
+    await expect(meuConviteAceito("c1")).rejects.toThrow("rede");
   });
 });

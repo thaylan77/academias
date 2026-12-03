@@ -167,31 +167,16 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
 // a dá por feita nem por não feita, e confere de novo antes de seguir.
 
 /**
- * O aceite desta sessão chegou a ser gravado nesta academia? O aceite deixa o
- * vínculo ativo, de equipe, verificado e com sessao_do_aceite = a sessão
- * dele. Um vínculo anterior ao convite não serve de prova: o não verificado
- * (o convite continua na lista justamente para verificá-lo) e o desativado
- * não passam, e nenhum outro aceite grava esta sessão.
+ * Este convite (pelo id) foi aceito por este login? O vínculo não serve de
+ * prova: um vínculo reativado pela equipe tem os mesmos campos de um aceite.
+ * Só vale depois de uma resposta definitiva do aceite (ver retomarAceite na
+ * tela): antes, a tentativa pode ainda estar a caminho do banco.
  */
-export async function aceiteGravado(academiaId: string): Promise<boolean> {
+export async function meuConviteAceito(conviteId: string): Promise<boolean> {
   if (!supabase) return false;
-  const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
-  if (erroSessao) throw erroSessao;
-  const usuarioId = sessao?.session?.user.id;
-  const claims = sessao?.session ? claimsDoToken(sessao.session.access_token) : null;
-  const sessaoId = typeof claims?.session_id === "string" ? claims.session_id : null;
-  if (!usuarioId || !sessaoId) return false;
-  // A própria linha o login sempre lê, mesmo antes do marco vale_a_partir.
-  const { data, error } = await supabase
-    .from("membros_academia")
-    .select("academia_id, papel, verificado, sessao_do_aceite")
-    .eq("user_id", usuarioId)
-    .eq("academia_id", academiaId)
-    .eq("ativo", true);
+  const { data, error } = await supabase.rpc("meu_convite_aceito", { p_convite_id: conviteId });
   if (error) throw error;
-  return (data ?? []).some(
-    (v) => PAPEIS_DA_EQUIPE.includes(v.papel) && v.verificado === true && v.sessao_do_aceite === sessaoId
-  );
+  return data === true;
 }
 
 // Métodos de login que provam a posse do e-mail (os mesmos do aceite no banco).

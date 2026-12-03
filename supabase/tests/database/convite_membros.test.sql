@@ -4,7 +4,7 @@
 -- Academias A e B (ativas) e S (suspensa).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(158);
+select plan(163);
 
 -- ---------------------------------------------------------------------
 -- Auxiliares
@@ -689,6 +689,19 @@ select is(public.__hint_de(format('select public.aceitar_convite(%L)', (public._
 select public.__como('e7c00000-0000-4000-8000-0000000000d1');
 select is(public.aceitar_convite((public.__conv('e7c00000-0000-4000-8000-00000000000a', 'conf@conv.test')).id),
   'e7c00000-0000-4000-8000-00000000000a'::uuid, 'aceite devolve a academia');
+select ok(public.meu_convite_aceito((public.__conv('e7c00000-0000-4000-8000-00000000000a', 'conf@conv.test')).id),
+  'meu_convite_aceito: o convite aceito por este login');
+select ok(public.__hint_de(format('select public.aceitar_convite(%L)', (public.__conv('e7c00000-0000-4000-8000-00000000000a', 'conf@conv.test')).id))
+            in ('convite_invalido', 'ja_membro'),
+  'repetir o aceite já gravado (resposta perdida) recusa sem gravar de novo');
+select public.__como('e7c00000-0000-4000-8000-0000000000d5');
+select ok(not public.meu_convite_aceito((public.__conv('e7c00000-0000-4000-8000-00000000000a', 'conf@conv.test')).id),
+  'meu_convite_aceito: o convite aceito por outra pessoa não aparece');
+select ok(not public.meu_convite_aceito('e7c00000-0000-4000-8000-0000000002c1'),
+  'meu_convite_aceito: o próprio convite ainda pendente não conta');
+select ok(not has_function_privilege('anon', 'public.meu_convite_aceito(uuid)', 'EXECUTE'),
+  'anon não executa meu_convite_aceito');
+select public.__como('e7c00000-0000-4000-8000-0000000000d1');
 select is(public.__sessoes('e7c00000-0000-4000-8000-0000000000d1'),
   'e7c00000-0000-4000-8000-0000000000d1', 'o aceite apaga as outras sessões da conta e mantém a atual');
 select public.__como_token('e7c00000-0000-4000-8000-0000000000d1', 0, 'e7c00000-0000-4000-8000-0000000000d1');
