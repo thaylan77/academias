@@ -36,7 +36,9 @@ export function depsBase(c: Clientes) {
       // 4xx: o Auth recusou o token. 5xx ou rede: falha do Auth, não do
       // token (vira erro_interno, e o front não encerra a sessão por isso).
       if (error) {
-        if (error.status !== undefined && error.status >= 400 && error.status < 500) return null;
+        // 408 (tempo esgotado) e 429 (limite de tráfego) não dizem nada do token.
+        const s = error.status;
+        if (s !== undefined && s >= 400 && s < 500 && s !== 408 && s !== 429) return null;
         throw new Error("Auth indisponível");
       }
       return data.user?.id ?? null;
