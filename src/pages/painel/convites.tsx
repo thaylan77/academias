@@ -36,19 +36,32 @@ const acaoTexto =
   "text-sm text-zinc-400 hover:text-white underline-offset-4 hover:underline disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded-sm";
 
 /**
+ * Renovação que ainda falta quando uma gravação da tela termina: null quando
+ * nada falta; `{}` depois da senha (todos os vínculos); `{ academiaId }`
+ * depois do aceite (só o vínculo aceito).
+ */
+export type RenovacaoQueFalta = { academiaId?: string } | null;
+
+/**
  * /painel/convites: convites do e-mail confirmado do login. Com a conta
  * marcada para definir senha, a senha vem antes (etapa 1) e o aceite depois
  * (etapa 2). `aoAceitar` recebe a academia aceita, para o painel abri-la.
- * `aoMudarSessaoPendente` avisa o painel quando a sessão ainda pode não valer
- * para o que a tela mudou (senha ou aceite em andamento, renovação pendente):
- * se a pessoa sair por outro caminho, o painel renova antes de reler.
+ * `aoGravar` entrega ao painel cada gravação (senha, aceite, nova renovação)
+ * enquanto ela corre: se a pessoa sair por outro caminho (Voltar do
+ * navegador), o painel espera a gravação terminar e faz a renovação que
+ * faltar antes de reler as academias.
  */
 export const ConvitesTela: React.FC<{
   aoAceitar: (academiaId: string) => void;
   aoIrParaPainel: () => void;
-  aoMudarSessaoPendente?: (pendente: boolean) => void;
-}> = ({ aoAceitar, aoIrParaPainel, aoMudarSessaoPendente }) => {
-  const informar = (pendente: boolean) => aoMudarSessaoPendente?.(pendente);
+  aoGravar?: (fim: Promise<RenovacaoQueFalta>) => void;
+}> = ({ aoAceitar, aoIrParaPainel, aoGravar }) => {
+  // Roda a gravação e a entrega ao painel antes de esperar por ela.
+  const gravando = (fazer: () => Promise<RenovacaoQueFalta>) => {
+    const fim = fazer();
+    aoGravar?.(fim);
+    return fim;
+  };
   const [estado, setEstado] = useState<Estado>({ fase: "carregando" });
   const [aviso, setAviso] = useState<Aviso | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -163,8 +176,11 @@ export const ConvitesTela: React.FC<{
 
   const aceitar = (c: MeuConvite) =>
     executar(async () => {
-      informar(true);
-      const res = await aceitarConvite(c.convite_id, c.academia_id);
+      let res!: Resultado;
+      await gravando(async () => {
+        res = await aceitarConvite(c.convite_id, c.academia_id);
+        return res.sucesso && !res.sessaoRenovada ? { academiaId: c.academia_id } : null;
+      });
       if (res.sucesso) {
         if (!viva.current) return;
         if (res.sessaoRenovada) {
@@ -175,7 +191,6 @@ export const ConvitesTela: React.FC<{
         }
         return;
       }
-      informar(false);
       if (tratarSemSessao(res)) return;
       if (res.hint === "senha_pendente") {
         geracao.current++;
@@ -209,8 +224,11 @@ export const ConvitesTela: React.FC<{
 
   const salvarSenha = (senha: string) =>
     executar(async () => {
-      informar(true);
-      const res = await definirSenha(senha);
+      let res!: Resultado;
+      await gravando(async () => {
+        res = await definirSenha(senha);
+        return res.sucesso && !res.sessaoRenovada ? {} : null;
+      });
       if (res.sucesso) {
         // Descarta qualquer carga em andamento, que ainda veria a marca antiga.
         geracao.current++;
@@ -219,7 +237,6 @@ export const ConvitesTela: React.FC<{
           setPendente({ tipo: "senha" });
           return;
         }
-        informar(false);
         setAviso({
           linha: "geral",
           tipo: "ok",
@@ -227,7 +244,6 @@ export const ConvitesTela: React.FC<{
         });
         return;
       }
-      informar(false);
       if (tratarSemSessao(res)) return;
       setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
     });
@@ -235,14 +251,18 @@ export const ConvitesTela: React.FC<{
   // Renova de novo, sem repetir a senha nem o aceite.
   const retomar = (p: Pendente) =>
     executar(async () => {
-      const ok = await renovarSessao(p.tipo === "aceite" ? p.academiaId : undefined);
+      const academiaId = p.tipo === "aceite" ? p.academiaId : undefined;
+      let ok = false;
+      await gravando(async () => {
+        ok = await renovarSessao(academiaId);
+        return ok ? null : { academiaId };
+      });
       if (!viva.current) return;
       if (!ok) {
         setAviso({ linha: "pendente", tipo: "erro", texto: "Ainda não foi possível atualizar a sessão." });
         return;
       }
       setPendente(null);
-      informar(false);
       if (p.tipo === "aceite") {
         aoAceitar(p.academiaId);
         return;

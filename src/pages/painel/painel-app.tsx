@@ -32,7 +32,7 @@ import { CobrancasSecao } from "./cobrancas";
 import { MatriculasSecao } from "./matriculas";
 import { GraduacoesSecao } from "./graduacoes";
 import { EquipeSecao } from "./equipe";
-import { ConvitesTela } from "./convites";
+import { ConvitesTela, RenovacaoQueFalta } from "./convites";
 import { PainelContexto, PainelContextoValor } from "./contexto";
 
 const ROTULO_PAPEL: Record<AcademiaDoMembro["papel"], string> = {
@@ -97,11 +97,12 @@ export const PainelApp: React.FC = () => {
   // Convite aceito: a tela espera a carga que abre a academia.
   const [abrindoAceita, setAbrindoAceita] = useState(false);
   const emConvites = ehCaminhoDeConvites(caminho);
-  // A tela de convites avisa quando a sessão ainda não vale para o que ela
-  // mudou (senha salva ou aceite em andamento, renovação pendente).
-  const sessaoPendente = useRef(false);
-  // Saída dos convites feita pelo próprio aceite (abre a academia aceita).
-  const saindoPeloAceite = useRef(false);
+  // Última gravação da tela de convites (senha, aceite, nova renovação), com o
+  // login que a fez: ao sair da rota, o painel espera por ela.
+  const gravacao = useRef<{ login: string | null | undefined; fim: Promise<RenovacaoQueFalta> } | null>(null);
+  // Saída dos convites que não relê: a do próprio aceite (que já carregou e
+  // abre a academia aceita) e a do Sair (que decide sozinho o que mostrar).
+  const saidaSemRecarga = useRef(false);
   const estavaEmConvites = useRef(emConvites);
 
   // `alvo`: academia a abrir quando a carga terminar (a do convite recém-aceito).
@@ -116,11 +117,11 @@ export const PainelApp: React.FC = () => {
         if (minha !== geracao.current) return;
         const aceita = alvo && novo.fase === "pronto" ? novo.academias.find((a) => a.academia_id === alvo) : undefined;
         if (aceita) {
-          saindoPeloAceite.current = true;
+          saidaSemRecarga.current = true;
           guardarAcademia(aceita.slug);
           navegar(caminhoPainel(aceita.slug));
         } else if (alvo) {
-          saindoPeloAceite.current = true;
+          saidaSemRecarga.current = true;
           navegar("/painel");
         }
         setEstado(novo);
@@ -160,22 +161,27 @@ export const PainelApp: React.FC = () => {
 
   // Saída de /painel/convites por qualquer caminho (botão, Voltar do
   // navegador, link): a senha ou um aceite podem ter mudado as academias, e a
-  // lista de antes não vale. Relê, renovando antes a sessão se a tela deixou
-  // uma renovação pendente. A nova carga também invalida a do aceite em
-  // andamento, que então não navega mais.
+  // lista de antes não vale. Espera a gravação em andamento do mesmo login
+  // terminar, faz a renovação que ainda faltar e relê. A nova carga também
+  // invalida a do aceite em andamento, que então não navega mais.
   useEffect(() => {
     const estava = estavaEmConvites.current;
     estavaEmConvites.current = emConvites;
     if (!estava || emConvites) return;
-    if (saindoPeloAceite.current) {
-      saindoPeloAceite.current = false;
+    if (saidaSemRecarga.current) {
+      saidaSemRecarga.current = false;
       return;
     }
     const minha = ++geracao.current;
     setEstado({ fase: "carregando" });
-    const pendente = sessaoPendente.current;
-    sessaoPendente.current = false;
-    void (pendente ? renovarSessao().catch(() => false) : Promise.resolve(true)).then(() => {
+    const g = gravacao.current;
+    gravacao.current = null;
+    const preparar = async () => {
+      if (!g || g.login !== usuarioAtual.current) return;
+      const falta = await g.fim.catch((): RenovacaoQueFalta => null);
+      if (falta && minha === geracao.current) await renovarSessao(falta.academiaId).catch(() => false);
+    };
+    void preparar().then(() => {
       if (minha === geracao.current) void carregar();
     });
   }, [emConvites, carregar]);
@@ -218,8 +224,12 @@ export const PainelApp: React.FC = () => {
 
   const sair = async () => {
     geracao.current++;
+    gravacao.current = null;
     const saiu = await sairDoPainel();
     guardarAcademia(null);
+    // Saindo de /painel/convites, a troca de rota não relê: falha_ao_sair
+    // não pode virar uma carga que reabriria o painel com a sessão que ficou.
+    if (ehCaminhoDeConvites(window.location.pathname)) saidaSemRecarga.current = true;
     navegar("/painel");
     // Se a sessão pode ter ficado guardada, não finge que saiu: esconde a
     // academia e pede nova tentativa (computador compartilhado da recepção).
@@ -281,12 +291,12 @@ export const PainelApp: React.FC = () => {
             key={String(doLogin)}
             // A saída da rota relê as academias (efeito acima).
             aoIrParaPainel={() => navegar("/painel")}
-            aoMudarSessaoPendente={(pendente) => {
-              sessaoPendente.current = pendente;
+            aoGravar={(fim) => {
+              gravacao.current = { login: doLogin, fim };
             }}
             aoAceitar={(academiaId) => {
               if (usuarioAtual.current !== doLogin) return;
-              sessaoPendente.current = false;
+              gravacao.current = null;
               setAbrindoAceita(true);
               void carregar(academiaId).finally(() => setAbrindoAceita(false));
             }}
