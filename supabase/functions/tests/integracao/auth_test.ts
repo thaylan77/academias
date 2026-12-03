@@ -964,7 +964,7 @@ Deno.test({
   async fn() {
     const { token, academiaId } = await prepararDono("perdida");
     const funcoes = `${url}/functions/v1`;
-    const convidado = email("perdida");
+    const convidado = email("perdida-convidado");
     const r = await fetch(`${funcoes}/convidar-membro`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, apikey: anonKey, "Content-Type": "application/json" },
@@ -1005,7 +1005,10 @@ Deno.test({
     // não venceu, mas a sessão não existe mais, e nada é gravado.
     const atrasada = await senhaPedido(a.acesso, "senha-atrasada-1");
     const corpoAtrasada = await atrasada.json();
-    assert(atrasada.status !== 200, `a tentativa atrasada é recusada (${atrasada.status} ${JSON.stringify(corpoAtrasada)})`);
+    assert(
+      atrasada.status !== 200,
+      `a tentativa atrasada é recusada (${atrasada.status} ${JSON.stringify(corpoAtrasada)})`,
+    );
     const comAtrasada = await novoAnon().auth.signInWithPassword({ email: convidado, password: "senha-atrasada-1" });
     assert(comAtrasada.error, "a senha da tentativa atrasada não vale");
 
@@ -1014,7 +1017,10 @@ Deno.test({
     const linkNovo = links.find((l) => l !== linkDoConvite);
     assert(linkNovo, "o link novo chegou");
     const b = await abrirLink(linkNovo);
-    assert(b.destino.startsWith("http://127.0.0.1:3000/painel/convites"), `o link novo leva aos convites (${b.destino})`);
+    assert(
+      b.destino.startsWith("http://127.0.0.1:3000/painel/convites"),
+      `o link novo leva aos convites (${b.destino})`,
+    );
     assert(b.acesso && b.renovacao, "o link novo abre a sessão");
     const clienteB = novoAnon();
     const sb = await clienteB.auth.setSession({ access_token: b.acesso, refresh_token: b.renovacao });
