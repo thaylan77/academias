@@ -163,6 +163,8 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
 // Resposta perdida (falha sem hint: rede, ou erro sem corpo): a gravação pode
 // ter acontecido no servidor. Estas conferências dizem se aconteceu, para a
 // tela não tratar como "nada mudou" um aceite ou uma senha já gravados.
+// Conferência que falha (sem conexão) deixa a gravação incerta: a tela não
+// a dá por feita nem por não feita, e confere de novo antes de seguir.
 
 /** O aceite chegou a gravar o vínculo de equipe nesta academia? */
 export async function aceiteGravado(academiaId: string): Promise<boolean> {
@@ -181,12 +183,45 @@ export async function aceiteGravado(academiaId: string): Promise<boolean> {
   return (data ?? []).some((v) => PAPEIS_DA_EQUIPE.includes(v.papel));
 }
 
-/** A senha chegou a ser gravada? A concluir-senha tira a marca definir_senha. */
+// Métodos de login que provam a posse do e-mail (os mesmos do aceite no banco).
+const METODOS_DE_LINK = ["otp", "magiclink", "invite", "recovery", "email/signup", "email_change"];
+
+function claimsDoToken(token: string): Record<string, unknown> | null {
+  try {
+    const base64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A prova de senha desta sessão chegou a ser gravada? Mesma conferência do
+ * aceite no banco (menos o hash, que o front não lê): a prova é da sessão do
+ * token atual, de depois do login pelo link, e a marca definir_senha saiu.
+ * Só a marca ausente não basta: a tela também pede a senha quando falta a
+ * prova numa conta sem a marca.
+ */
 export async function senhaGravada(): Promise<boolean> {
   if (!supabase) return false;
+  const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
+  if (erroSessao) throw erroSessao;
+  const claims = sessao.session ? claimsDoToken(sessao.session.access_token) : null;
+  const sessaoId = typeof claims?.session_id === "string" ? claims.session_id : null;
+  const amr = Array.isArray(claims?.amr) ? (claims.amr as { method?: unknown; timestamp?: unknown }[]) : [];
+  const links = amr
+    .filter((a) => typeof a.method === "string" && METODOS_DE_LINK.includes(a.method))
+    .map((a) => Number(a.timestamp))
+    .filter((t) => Number.isFinite(t));
+  if (!sessaoId || links.length === 0) return false;
   const { data, error } = await supabase.auth.getUser();
   if (error) throw error;
-  return data.user?.app_metadata?.definir_senha !== true;
+  const app = data.user?.app_metadata ?? {};
+  return (
+    app.definir_senha !== true &&
+    app.senha_redefinida_sessao === sessaoId &&
+    Number(app.senha_redefinida_em) >= Math.max(...links)
+  );
 }
 
 export async function definirSenha(senha: string): Promise<Resultado> {

@@ -8,12 +8,15 @@ type Vinculo = { academia_id: string; papel: string; academias: { id: string } |
 const falso = vi.hoisted(() => ({
   refresh: vi.fn(),
   vinculos: vi.fn(),
+  token: { valor: "" },
+  usuario: vi.fn(),
 }));
 
 vi.mock("../lib/supabase", () => ({
   supabase: {
     auth: {
-      getSession: async () => ({ data: { session: { user: { id: "u1" } } }, error: null }),
+      getSession: async () => ({ data: { session: { user: { id: "u1" }, access_token: falso.token.valor } }, error: null }),
+      getUser: falso.usuario,
       refreshSession: falso.refresh,
     },
     from: () => ({
@@ -26,7 +29,7 @@ vi.mock("../lib/supabase", () => ({
   },
 }));
 
-import { renovarSessao } from "../lib/convites";
+import { renovarSessao, senhaGravada } from "../lib/convites";
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
 const antesDoMarco = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: null });
@@ -82,5 +85,52 @@ describe("convites: renovarSessao", () => {
     expect(await promessa).toBe(false);
     expect(falso.refresh).toHaveBeenCalledTimes(4);
     expect(falso.vinculos).not.toHaveBeenCalled();
+  });
+});
+
+// Token com as claims que a conferência da senha lê (o resto não importa).
+const tokenCom = (claims: Record<string, unknown>) =>
+  `x.${btoa(JSON.stringify(claims)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.y`;
+
+describe("convites: senhaGravada (resposta perdida da concluir-senha)", () => {
+  const LINK = 1_700_000_000;
+  beforeEach(() => {
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: LINK }] });
+    falso.usuario.mockReset();
+  });
+  const comApp = (app: Record<string, unknown>) =>
+    falso.usuario.mockResolvedValue({ data: { user: { app_metadata: app } }, error: null });
+
+  it("prova desta sessão, depois do link e sem a marca: gravada", async () => {
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30 });
+    expect(await senhaGravada()).toBe(true);
+  });
+
+  it("sem a marca definir_senha, mas sem prova (senha_pendente): não gravada", async () => {
+    comApp({});
+    expect(await senhaGravada()).toBe(false);
+  });
+
+  it("prova de outra sessão ou de antes do link: não gravada", async () => {
+    comApp({ senha_redefinida_sessao: "s0", senha_redefinida_em: LINK + 30 });
+    expect(await senhaGravada()).toBe(false);
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK - 1 });
+    expect(await senhaGravada()).toBe(false);
+  });
+
+  it("marca definir_senha ainda presente: não gravada", async () => {
+    comApp({ definir_senha: true, senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30 });
+    expect(await senhaGravada()).toBe(false);
+  });
+
+  it("sessão aberta sem link (senha): não gravada", async () => {
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "password", timestamp: LINK }] });
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30 });
+    expect(await senhaGravada()).toBe(false);
+  });
+
+  it("falha ao consultar o Auth: erro (a tela trata como incerta)", async () => {
+    falso.usuario.mockResolvedValue({ data: { user: null }, error: new Error("rede") });
+    await expect(senhaGravada()).rejects.toThrow("rede");
   });
 });

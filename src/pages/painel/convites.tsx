@@ -32,8 +32,12 @@ const DIA_E_MES = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "lon
 
 // Senha salva ou convite aceito, mas o token novo ainda não vale para o vínculo
 // (vale_a_partir). A tela oferece renovar de novo, sem repetir a senha nem o aceite.
+// "incerto": a resposta do aceite se perdeu e a conferência também falhou; a
+// tela confere de novo antes de renovar ou de liberar o aceite.
 // `nome` falta quando a pendência veio de uma montagem anterior da tela.
-type Pendente = { tipo: "senha" } | { tipo: "aceite"; academiaId: string; nome?: string };
+type Pendente =
+  | { tipo: "senha" }
+  | { tipo: "aceite" | "incerto"; academiaId: string; nome?: string };
 
 const acaoTexto =
   "text-sm text-zinc-400 hover:text-white underline-offset-4 hover:underline disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded-sm";
@@ -41,9 +45,27 @@ const acaoTexto =
 /**
  * Renovação que ainda falta quando uma gravação da tela termina: null quando
  * nada falta; `{}` depois da senha (todos os vínculos); `{ academiaId }`
- * depois do aceite (só o vínculo aceito).
+ * depois do aceite (só o vínculo aceito). `incerto`: não se sabe se a
+ * gravação aconteceu (resposta e conferência perdidas); confere antes.
  */
-export type RenovacaoQueFalta = { academiaId?: string } | null;
+export type RenovacaoQueFalta = { academiaId?: string; incerto?: true } | null;
+
+/**
+ * Faz o que falta depois de uma gravação: confere a incerta no servidor e
+ * renova a sessão. "ok": nada mais falta (renovou, ou a gravação não
+ * aconteceu); "falhou": gravada, mas a renovação não deu certo; "incerto":
+ * ainda sem como conferir.
+ */
+export async function concluirRenovacao(
+  falta: NonNullable<RenovacaoQueFalta>
+): Promise<"ok" | "falhou" | "incerto"> {
+  if (falta.incerto) {
+    const gravada = await (falta.academiaId ? aceiteGravado(falta.academiaId) : senhaGravada()).catch(() => null);
+    if (gravada === null) return "incerto";
+    if (!gravada) return "ok";
+  }
+  return (await renovarSessao(falta.academiaId).catch(() => false)) ? "ok" : "falhou";
+}
 
 /**
  * /painel/convites: convites do e-mail confirmado do login. Com a conta
@@ -127,7 +149,9 @@ export const ConvitesTela: React.FC<{
       .catch((): RenovacaoQueFalta => null)
       .then(async (falta) => {
         if (!vale) return;
-        if (falta) setPendente(falta.academiaId ? { tipo: "aceite", academiaId: falta.academiaId } : { tipo: "senha" });
+        // Senha incerta: o formulário (ou o aceite) segue disponível e confere de novo.
+        if (falta?.academiaId) setPendente({ tipo: falta.incerto ? "incerto" : "aceite", academiaId: falta.academiaId });
+        else if (falta && !falta.incerto) setPendente({ tipo: "senha" });
         await carregar(true);
       })
       .finally(() => {
@@ -210,15 +234,25 @@ export const ConvitesTela: React.FC<{
   const aceitar = (c: MeuConvite) =>
     executar(async () => {
       let res!: Resultado;
+      let incerto = false;
       await gravando(async () => {
         res = await aceitarConvite(c.convite_id, c.academia_id);
-        // Resposta perdida: confere no servidor. Gravado (ou sem como conferir),
-        // segue como aceite sem a sessão renovada.
-        if (!res.sucesso && res.hint === null && (await aceiteGravado(c.academia_id).catch(() => true))) {
-          res = { sucesso: true, sessaoRenovada: false };
+        // Resposta perdida: confere no servidor. Gravado, segue como aceite sem
+        // a sessão renovada; sem como conferir, fica incerto.
+        if (!res.sucesso && res.hint === null) {
+          const gravado = await aceiteGravado(c.academia_id).catch(() => null);
+          if (gravado === null) {
+            incerto = true;
+            return { academiaId: c.academia_id, incerto: true };
+          }
+          if (gravado) res = { sucesso: true, sessaoRenovada: false };
         }
         return res.sucesso && !res.sessaoRenovada ? { academiaId: c.academia_id } : null;
       });
+      if (incerto) {
+        if (viva.current) setPendente({ tipo: "incerto", academiaId: c.academia_id, nome: c.academia_nome });
+        return;
+      }
       if (res.sucesso) {
         if (!viva.current) return;
         if (res.sessaoRenovada) {
@@ -265,8 +299,17 @@ export const ConvitesTela: React.FC<{
       let res!: Resultado;
       await gravando(async () => {
         res = await definirSenha(senha);
-        if (!res.sucesso && res.hint === null && (await senhaGravada().catch(() => true))) {
-          res = { sucesso: true, sessaoRenovada: false };
+        // Resposta perdida, ou a senha repetida de uma tentativa que gravou
+        // sem resposta: confere a prova desta sessão no servidor.
+        if (!res.sucesso && (res.hint === null || res.hint === "senha_repetida")) {
+          const gravada = await senhaGravada().catch(() => null);
+          if (gravada) {
+            res = { sucesso: true, sessaoRenovada: false };
+          } else if (gravada === null && res.hint === null) {
+            // Sem como conferir: o formulário segue para tentar de novo.
+            res = { ...res, mensagem: "Não foi possível confirmar se a senha foi salva. Verifique a conexão e tente de novo." };
+            return { incerto: true };
+          }
         }
         return res.sucesso && !res.sessaoRenovada ? {} : null;
       });
@@ -290,21 +333,44 @@ export const ConvitesTela: React.FC<{
     });
 
   // Renova de novo, sem repetir a senha nem o aceite.
+  // No incerto, confere antes se o aceite foi gravado.
   const retomar = (p: Pendente) =>
     executar(async () => {
-      const academiaId = p.tipo === "aceite" ? p.academiaId : undefined;
-      let ok = false;
+      const academiaId = p.tipo === "senha" ? undefined : p.academiaId;
+      let fim = "falhou" as "renovou" | "falhou" | "nao_gravado" | "incerto";
       await gravando(async () => {
-        ok = await renovarSessao(academiaId);
-        return ok ? null : { academiaId };
+        if (p.tipo === "incerto") {
+          const gravado = await aceiteGravado(p.academiaId).catch(() => null);
+          if (gravado === null) {
+            fim = "incerto";
+            return { academiaId, incerto: true };
+          }
+          if (!gravado) {
+            fim = "nao_gravado";
+            return null;
+          }
+        }
+        fim = (await renovarSessao(academiaId)) ? "renovou" : "falhou";
+        return fim === "renovou" ? null : { academiaId };
       });
       if (!viva.current) return;
-      if (!ok) {
+      if (fim === "incerto") {
+        setAviso({ linha: "pendente", tipo: "erro", texto: "Ainda não foi possível conferir. Verifique a conexão." });
+        return;
+      }
+      if (fim === "nao_gravado") {
+        setPendente(null);
+        await carregar(true);
+        setAviso({ linha: "geral", tipo: "erro", texto: "O convite não chegou a ser aceito. Tente de novo." });
+        return;
+      }
+      if (fim === "falhou") {
+        if (p.tipo === "incerto") setPendente({ ...p, tipo: "aceite" });
         setAviso({ linha: "pendente", tipo: "erro", texto: "Ainda não foi possível atualizar a sessão." });
         return;
       }
       setPendente(null);
-      if (p.tipo === "aceite") {
+      if (p.tipo !== "senha") {
         aoAceitar(p.academiaId);
         return;
       }
@@ -318,17 +384,21 @@ export const ConvitesTela: React.FC<{
   const bloqueioPendente = pendente && (
     <div role="alert" className="mb-8 border-l-2 border-red-500 pl-4">
       <p className="text-sm text-zinc-200">
-        {pendente.tipo === "aceite"
-          ? `${pendente.nome ? `Convite de ${pendente.nome}` : "Convite"} aceito, mas a sua sessão ainda não foi atualizada para abrir a academia.`
-          : "Senha salva, mas a sua sessão ainda não foi atualizada. Atualize antes de aceitar o convite."}
+        {pendente.tipo === "incerto"
+          ? `A conexão caiu e não deu para confirmar se o convite${pendente.nome ? ` de ${pendente.nome}` : ""} foi aceito.`
+          : pendente.tipo === "aceite"
+            ? `${pendente.nome ? `Convite de ${pendente.nome}` : "Convite"} aceito, mas a sua sessão ainda não foi atualizada para abrir a academia.`
+            : "Senha salva, mas a sua sessão ainda não foi atualizada. Atualize antes de aceitar o convite."}
       </p>
       <Button size="sm" variant="outline" className="mt-3" disabled={ocupado} onClick={() => retomar(pendente)}>
-        Atualizar a sessão
+        {pendente.tipo === "incerto" ? "Conferir de novo" : "Atualizar a sessão"}
       </Button>
       <p className="mt-2 text-xs text-zinc-500">
-        {pendente.tipo === "aceite"
-          ? "Se não der certo, saia e entre de novo com o seu e-mail e a sua senha."
-          : "Se não der certo, recarregue a página."}
+        {pendente.tipo === "incerto"
+          ? "Com a conexão de volta, confira: aceito, a sessão é atualizada; senão, o convite volta para aceitar."
+          : pendente.tipo === "aceite"
+            ? "Se não der certo, saia e entre de novo com o seu e-mail e a sua senha."
+            : "Se não der certo, recarregue a página."}
       </p>
       {avisoDa("pendente")}
     </div>
