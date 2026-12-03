@@ -378,7 +378,7 @@ export const PainelApp: React.FC = () => {
             {incerto
               ? academiaId
                 ? "A conexão caiu durante o aceite do convite, e não deu para saber se ele foi gravado. O painel abre depois de tentar de novo."
-                : "A conexão caiu e não deu para confirmar se a senha foi salva. O painel abre depois de conferir."
+                : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Volte aos convites e salve a senha de novo: se ela já tinha sido gravada, a tela confere e segue."
               : academiaId
                 ? "O convite foi aceito, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."
                 : "A senha foi salva, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."}
@@ -393,7 +393,14 @@ export const PainelApp: React.FC = () => {
           </p>
         </div>
         <div className="flex justify-center gap-3 mt-6">
-          <Button onClick={tentarDeNovo}>{incerto ? "Tentar de novo" : "Atualizar a sessão"}</Button>
+          {incerto && !academiaId ? (
+            <>
+              <Button onClick={() => navegar("/painel/convites")}>Voltar aos convites</Button>
+              <Button variant="outline" onClick={tentarDeNovo}>Conferir de novo</Button>
+            </>
+          ) : (
+            <Button onClick={tentarDeNovo}>{incerto ? "Tentar de novo" : "Atualizar a sessão"}</Button>
+          )}
           <Button variant="outline" onClick={sair}>Sair deste aparelho</Button>
         </div>
       </Moldura>
