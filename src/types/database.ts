@@ -735,6 +735,9 @@ isOneToOne: false
 "membros_reconfere_autor":
 { Args: { "p_academia_id": string,"p_papel_antes": string,"p_papel_depois": string }; Returns: undefined
                            },
+"meu_convite_aceito":
+{ Args: { "p_convite_id": string }; Returns: boolean
+                           },
 "meus_convites":
 { Args: Record<PropertyKey, never>; Returns: {
               "academia_ativa": boolean,"academia_id": string,"academia_nome": string,"convite_id": string,"expira_em": string,"papel": string
