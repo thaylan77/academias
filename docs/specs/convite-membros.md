@@ -390,8 +390,10 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   ela, a tentativa pode ainda chegar ao banco e sobrescrever uma senha
   nova da mesma sessão, então a sessão não grava outra senha, nem depois
   de recarregar a página: a marca fica no navegador, presa ao
-  `session_id`, gravada antes do envio e apagada só com a resposta
-  definitiva ou com a prova. A única saída é pedir um link novo (link
+  `session_id`, gravada antes do envio. Com a senha gravada (resposta ou
+  prova), a marca passa a "falta renovar" e só sai quando a renovação
+  confirma os vínculos; o painel e a tela renovam antes de abrir. Uma
+  recusa com código apaga a marca. A única saída é pedir um link novo (link
   mágico para `/painel/convites`, sem criar conta, porque o do convite é
   de uso único) e sair de todos os aparelhos (`signOut` global). Como a
   função exige a sessão viva com trava, a tentativa atrasada termina antes

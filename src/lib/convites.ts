@@ -152,7 +152,12 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
       const { error } = await supabase.auth.refreshSession();
-      if (!error && (await vinculosValendo(academiaId))) return true;
+      if (!error && (await vinculosValendo(academiaId))) {
+        // Sem academia (renovação da senha): todos os vínculos valem, e a
+        // senha gravada não tem mais nada pendente.
+        if (!academiaId && lerMarca()?.renovar) esquecerMarca();
+        return true;
+      }
     } catch {
       /* tenta de novo */
     }
@@ -200,29 +205,40 @@ async function idDaSessao(): Promise<string | null> {
   return typeof claims?.session_id === "string" ? claims.session_id : null;
 }
 
-// Senha enviada sem resposta definitiva, por sessão. Fica no navegador para
-// sobreviver à recarga da página: a tentativa pode ainda chegar ao banco, e
-// outra senha na mesma sessão poderia ser sobrescrita por ela. Gravada antes
-// do envio; sai com a resposta definitiva ou com a prova da gravação.
+// Senha da sessão ainda pendente, guardada no navegador para sobreviver à
+// recarga da página. Dois estados, sempre presos ao session_id:
+// - "enviada": sem resposta definitiva. A tentativa pode ainda chegar ao
+//   banco, e outra senha na mesma sessão poderia ser sobrescrita por ela.
+//   Gravada antes do envio.
+// - "renovar": gravada (resposta ou prova), mas o token ainda é de antes do
+//   marco dos vínculos. Sai só quando renovarSessao confirma os vínculos.
+// Uma recusa com código apaga a marca.
 const CHAVE_SENHA_ENVIADA = "honorteam:senha-sem-resposta";
+const PREFIXO_RENOVAR = "renovar:";
 
-function lerSenhaEnviada(): string | null {
+type Marca = { sessaoId: string; renovar: boolean };
+
+function lerMarca(): Marca | null {
   try {
-    return localStorage.getItem(CHAVE_SENHA_ENVIADA);
+    const v = localStorage.getItem(CHAVE_SENHA_ENVIADA);
+    if (!v) return null;
+    return v.startsWith(PREFIXO_RENOVAR)
+      ? { sessaoId: v.slice(PREFIXO_RENOVAR.length), renovar: true }
+      : { sessaoId: v, renovar: false };
   } catch {
     return null;
   }
 }
 
-function marcarSenhaEnviada(sessaoId: string) {
+function marcar(sessaoId: string, renovar: boolean) {
   try {
-    localStorage.setItem(CHAVE_SENHA_ENVIADA, sessaoId);
+    localStorage.setItem(CHAVE_SENHA_ENVIADA, renovar ? PREFIXO_RENOVAR + sessaoId : sessaoId);
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
 }
 
-function esquecerSenhaEnviada() {
+function esquecerMarca() {
   try {
     localStorage.removeItem(CHAVE_SENHA_ENVIADA);
   } catch {
@@ -233,20 +249,22 @@ function esquecerSenhaEnviada() {
 /**
  * Uma senha desta sessão ficou sem resposta (em outra montagem da tela ou
  * antes de recarregar a página)? "incerta": a prova não apareceu (ou não deu
- * para conferir), e a sessão não pode gravar outra; "gravada": a prova
- * apareceu, só falta renovar; null: nada pendente nesta sessão.
+ * para conferir), e a sessão não pode gravar outra; "gravada": a senha está
+ * gravada e falta renovar a sessão; null: nada pendente nesta sessão.
  */
 export async function senhaSemResposta(): Promise<"incerta" | "gravada" | null> {
-  const marca = lerSenhaEnviada();
+  const marca = lerMarca();
   if (!marca) return null;
   const sessaoId = await idDaSessao().catch(() => undefined);
-  if (sessaoId === undefined) return "incerta";
+  if (sessaoId === undefined) return marca.renovar ? "gravada" : "incerta";
   // Marca de outra sessão: a senha gravada numa sessão nova apaga as outras,
-  // e a tentativa antiga não grava mais nada depois dela.
-  if (sessaoId !== marca) {
-    esquecerSenhaEnviada();
+  // e a tentativa antiga não grava mais nada depois dela; o token da sessão
+  // nova já é de depois do marco.
+  if (sessaoId !== marca.sessaoId) {
+    esquecerMarca();
     return null;
   }
+  if (marca.renovar) return "gravada";
   const gravada = await senhaGravada().catch(() => null);
   return gravada ? "gravada" : "incerta";
 }
@@ -277,8 +295,10 @@ export async function senhaGravada(): Promise<boolean> {
     app.definir_senha !== true &&
     app.senha_redefinida_sessao === sessaoId &&
     Number(app.senha_redefinida_em) >= Math.max(...links);
-  // Com a prova, a tentativa sem resposta desta sessão já terminou.
-  if (gravada && lerSenhaEnviada() === sessaoId) esquecerSenhaEnviada();
+  // Com a prova, a tentativa sem resposta desta sessão já terminou; falta
+  // renovar a sessão (a marca muda, não sai).
+  const marca = lerMarca();
+  if (gravada && marca && !marca.renovar && marca.sessaoId === sessaoId) marcar(sessaoId, true);
   return gravada;
 }
 
@@ -287,19 +307,20 @@ export async function definirSenha(senha: string): Promise<Resultado> {
   // Marca antes do envio: se a resposta se perder (ou a página recarregar
   // no meio), a sessão segue sem gravar outra senha.
   const sessaoId = await idDaSessao().catch(() => null);
-  if (sessaoId) marcarSenhaEnviada(sessaoId);
+  if (sessaoId) marcar(sessaoId, false);
   try {
     const { error } = await supabase.functions.invoke("concluir-senha", { body: { senha } });
     if (error) {
       const hint = await hintDaFuncao(error);
       // Recusa com código: resposta definitiva, nada ficou a caminho.
-      if (hint) esquecerSenhaEnviada();
+      if (hint) esquecerMarca();
       return falha(hint);
     }
   } catch {
     return falha(null);
   }
-  esquecerSenhaEnviada();
+  // Gravada: falta renovar, e a marca segue até a renovação confirmar.
+  if (sessaoId) marcar(sessaoId, true);
   // A senha já está gravada: uma falha na renovação não a desfaz.
   return { sucesso: true, sessaoRenovada: await renovarSessao() };
 }

@@ -206,18 +206,53 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 
+  it("senha gravada e a renovação falha: depois de recarregar, segue gravada e pendente até renovar de verdade", async () => {
+    vi.useFakeTimers();
+    try {
+      falso.invoke.mockResolvedValue({ data: {}, error: null });
+      falso.refresh.mockResolvedValue({ error: new Error("rede") });
+      const salvando = definirSenha("senha-forte-1");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await salvando).toEqual({ sucesso: true, sessaoRenovada: false });
+      expect(localStorage.getItem(CHAVE)).toBe("renovar:s1");
+
+      // Recarga: a marca diz que falta renovar, sem consultar a prova.
+      falso.usuario.mockClear();
+      expect(await senhaSemResposta()).toBe("gravada");
+      expect(falso.usuario).not.toHaveBeenCalled();
+
+      // A renovação de um aceite (com academia) não encerra a da senha.
+      falso.refresh.mockResolvedValue({ error: null });
+      falso.vinculos.mockReturnValue([{ academia_id: "a", papel: "professor", academias: { id: "a" } }]);
+      expect(await renovarSessao("a")).toBe(true);
+      expect(localStorage.getItem(CHAVE)).toBe("renovar:s1");
+
+      expect(await renovarSessao()).toBe(true);
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+      expect(await senhaSemResposta()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renovação que confirma, mas sem a marca de renovar (senha ainda sem resposta): a marca fica", async () => {
+    localStorage.setItem(CHAVE, "s1");
+    expect(await renovarSessao()).toBe(true);
+    expect(localStorage.getItem(CHAVE)).toBe("s1");
+  });
+
   it("sem marca: nada pendente", async () => {
     expect(await senhaSemResposta()).toBeNull();
   });
 
-  it("marca desta sessão sem a prova: incerta; com a prova: gravada, e a marca sai", async () => {
+  it("marca desta sessão sem a prova: incerta; com a prova: gravada, e a marca passa a renovar", async () => {
     localStorage.setItem(CHAVE, "s1");
     expect(await senhaSemResposta()).toBe("incerta");
     expect(localStorage.getItem(CHAVE)).toBe("s1");
 
     falso.usuario.mockResolvedValue({ data: { user: { app_metadata: { senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 5 } } }, error: null });
     expect(await senhaSemResposta()).toBe("gravada");
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(localStorage.getItem(CHAVE)).toBe("renovar:s1");
   });
 
   it("prova que não dá para conferir (sem conexão): incerta", async () => {
