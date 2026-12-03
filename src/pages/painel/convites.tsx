@@ -72,27 +72,34 @@ export async function retomarAceite(conviteId: string, academiaId: string): Prom
   return res;
 }
 
+/** Gravação da senha ainda sem resposta definitiva; `motivo`: a recusa que não decidiu (limite, MFA...). */
+export type SenhaIncerta = { incerta: true; motivo: string | null };
+
 /**
  * Senha com a resposta perdida: repete a gravação com a mesma senha. A
  * concluir-senha grava a senha e a prova juntas, com a conta travada: a
  * repetição grava de novo (a primeira não chegou) ou encontra a senha já
- * gravada (senha_repetida), e aí a prova desta sessão decide. null: ainda
- * sem resposta definitiva (sem conexão).
+ * gravada (senha_repetida). Uma recusa antes da gravação (limite de
+ * tentativas, MFA) não diz nada sobre a primeira: a prova decide.
  */
-export async function retomarSenha(senha: string): Promise<Resultado | null> {
+export async function retomarSenha(senha: string): Promise<Resultado | SenhaIncerta> {
   const res = await definirSenha(senha);
-  if (res.sucesso) return res;
-  if (res.hint === null) return null;
-  if (res.hint === "senha_repetida") return conferirSenhaRepetida(res);
-  return res;
+  if (res.sucesso || res.hint === "sem_sessao") return res;
+  if (res.hint === null) return { incerta: true, motivo: null };
+  return decidirPelaProva(res);
 }
 
-// senha_repetida: a senha já é a atual. Gravada por esta tela, a prova desta
-// sessão existe (vai na mesma operação); senão, é a recusa de sempre.
-async function conferirSenhaRepetida(res: Resultado): Promise<Resultado | null> {
+/**
+ * Recusa da concluir-senha com uma gravação anterior talvez feita: só a prova
+ * desta sessão (gravada na mesma operação da senha) confirma. Sem prova, a
+ * senha_repetida é a recusa de sempre (comparou com a senha atual); as
+ * outras recusas podem ter vindo antes da gravação e seguem incertas.
+ */
+export async function decidirPelaProva(res: Resultado): Promise<Resultado | SenhaIncerta> {
   const gravada = await senhaGravada().catch(() => null);
-  if (gravada === null) return null;
-  return gravada ? { sucesso: true, sessaoRenovada: await renovarSessao().catch(() => false) } : res;
+  if (gravada) return { sucesso: true, sessaoRenovada: await renovarSessao().catch(() => false) };
+  if (gravada === false && !res.sucesso && res.hint === "senha_repetida") return res;
+  return { incerta: true, motivo: res.sucesso ? null : res.mensagem };
 }
 
 /**
@@ -355,28 +362,37 @@ export const ConvitesTela: React.FC<{
 
   const salvarSenha = (senha: string) =>
     executar(async () => {
+      // Uma gravação anterior incerta (outra tentativa, ou outra montagem da
+      // tela): qualquer recusa desta só decide junto com a prova.
+      const haviaIncerteza = pendente?.tipo === "senha_incerta";
       let res!: Resultado;
-      let incerta = false;
+      let motivo: string | null | undefined;
       await gravando(async () => {
         res = await definirSenha(senha);
         // Resposta perdida: repete com a mesma senha até uma resposta
         // definitiva. Senha repetida (de uma tentativa que gravou sem
         // resposta): a prova desta sessão decide.
-        if (!res.sucesso && (res.hint === null || res.hint === "senha_repetida")) {
-          const definitiva = res.hint === null ? await retomarSenha(senha) : await conferirSenhaRepetida(res);
-          if (definitiva === null) {
-            incerta = true;
+        if (!res.sucesso && res.hint !== "sem_sessao") {
+          const definitiva =
+            res.hint === null
+              ? await retomarSenha(senha)
+              : res.hint === "senha_repetida" || haviaIncerteza
+                ? await decidirPelaProva(res)
+                : res;
+          if ("incerta" in definitiva) {
+            motivo = definitiva.motivo;
             return { incerto: true };
           }
           res = definitiva;
         }
         return res.sucesso && !res.sessaoRenovada ? {} : null;
       });
-      if (incerta) {
+      if (motivo !== undefined) {
         // A senha fica só nesta montagem da tela, para "Tentar de novo".
         if (viva.current) {
           senhaRetida.current = senha;
           setPendente({ tipo: "senha_incerta" });
+          if (motivo) setAviso({ linha: "pendente", tipo: "erro", texto: motivo });
         }
         return;
       }
@@ -414,8 +430,10 @@ export const ConvitesTela: React.FC<{
       await gravando(async () => {
         if (p.tipo === "incerto" || p.tipo === "senha_incerta") {
           const senha = senhaRetida.current;
-          const res =
+          const retomada =
             p.tipo === "incerto" ? await retomarAceite(p.conviteId, p.academiaId) : senha ? await retomarSenha(senha) : null;
+          const res = retomada && "incerta" in retomada ? null : retomada;
+          if (retomada && "incerta" in retomada) recusa = retomada.motivo ?? "";
           if (res === null) {
             fim = "incerto";
             return p.tipo === "incerto" ? { academiaId, conviteId: p.conviteId, incerto: true } : { incerto: true };
@@ -433,7 +451,7 @@ export const ConvitesTela: React.FC<{
       });
       if (!viva.current) return;
       if (fim === "incerto") {
-        setAviso({ linha: "pendente", tipo: "erro", texto: "A conexão ainda não voltou. Tente de novo em instantes." });
+        setAviso({ linha: "pendente", tipo: "erro", texto: recusa || "A conexão ainda não voltou. Tente de novo em instantes." });
         return;
       }
       if (p.tipo === "senha_incerta") senhaRetida.current = null;
