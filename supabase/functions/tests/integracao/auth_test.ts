@@ -813,3 +813,57 @@ Deno.test({
     assertEquals((await emailsPara(endereco)).length, 0, "nenhum e-mail saiu");
   },
 });
+
+Deno.test({
+  name: "cancelamento depois da tomada da reserva: o envio em andamento sai, mas o convite não aparece nem é aceito",
+  ignore: !ativo,
+  async fn() {
+    const dono = await prepararDono("andamento-dono");
+    const endereco = email("andamento");
+    const conta = await dono.c.servico.auth.admin.createUser({ email: endereco, email_confirm: true });
+    if (conta.error) throw conta.error;
+    const base = depsConvidar(dono.c, "http://127.0.0.1:3000");
+    let assumiu!: () => void;
+    const tomada = new Promise<void>((ok) => (assumiu = ok));
+    let soltar!: () => void;
+    const retido = new Promise<void>((ok) => (soltar = ok));
+    const deps = {
+      ...base,
+      async rpc(nome: string, args: Record<string, unknown>) {
+        const r = await base.rpc(nome, args);
+        if (nome === "assumir_envio_convite_interna") {
+          assumiu();
+          await retido; // o worker pausa depois da tomada, antes do Auth
+        }
+        return r;
+      },
+    };
+    const emCurso = convidarMembro(
+      pedido(dono.token, { academia_id: dono.academiaId, email: endereco, papel: "professor" }),
+      deps,
+    );
+    await tomada;
+    const reserva = await dono.c.servico.from("convites_envios").select("convite_id, tentativa_em")
+      .eq("email", endereco);
+    const conviteId = reserva.data![0].convite_id as string;
+    assert(reserva.data![0].tentativa_em !== null, "a reserva foi assumida");
+
+    // O dono cancela durante a pausa; depois o worker segue e manda o link.
+    const clienteDono = createClient(url, anonKey, {
+      ...opcoes,
+      global: { headers: { Authorization: `Bearer ${dono.token}` } },
+    });
+    const cancela = await clienteDono.rpc("cancelar_convite", { p_convite_id: conviteId });
+    assertEquals(cancela.error, null, JSON.stringify(cancela.error));
+    soltar();
+    const r = await emCurso;
+    assertEquals(r.status, 200);
+    assertEquals((await emailsPara(endereco)).length, 1, "o envio em andamento saiu");
+
+    // Com a sessão aberta por esse link, o convite cancelado não aparece.
+    const { cliente } = await sessaoPorLink(dono.c.servico, endereco);
+    const lista = await cliente.rpc("meus_convites");
+    assertEquals(lista.error, null);
+    assertEquals((lista.data as unknown[]).length, 0, "o convite cancelado não aparece para aceite");
+  },
+});

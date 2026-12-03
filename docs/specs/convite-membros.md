@@ -309,7 +309,12 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   worker confere a reserva, o convite e a assinatura da academia
   (`conferir_envio_convite_interna`, de novo na tomada da reserva, com o
   relógio depois das travas): convite sem validade ou academia suspensa
-  libera a reserva e nada é criado nem enviado.
+  libera a reserva e nada é criado nem enviado. **Envio já assumido está em
+  andamento** (decisão do dono do projeto na revisão do PR 84): entre a
+  tomada da reserva e a chamada ao Auth não há trava possível (são duas
+  requisições), então um cancelamento ou uma suspensão nesse instante não
+  impede o link. Ele não dá acesso: o convite cancelado sai da lista e o
+  aceite é recusado (`convite_invalido` ou `academia_suspensa`).
 - A resposta sai logo depois de `criar_convite_interna`: a neutralização da
   conta, o envio e a resolução da reserva rodam depois dela
   (`EdgeRuntime.waitUntil`), para o tempo de resposta também não revelar a
