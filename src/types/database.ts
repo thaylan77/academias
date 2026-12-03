@@ -732,7 +732,7 @@ isOneToOne: false
                            },
 "meus_convites":
 { Args: Record<PropertyKey, never>; Returns: {
-              "academia_id": string,"academia_nome": string,"convite_id": string,"expira_em": string,"papel": string
+              "academia_ativa": boolean,"academia_id": string,"academia_nome": string,"convite_id": string,"expira_em": string,"papel": string
             }[]
                            },
 "neutralizar_conta_nao_confirmada_interna":
