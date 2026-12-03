@@ -184,16 +184,22 @@ export const PainelApp: React.FC = () => {
     }
     const minha = ++geracao.current;
     setEstado({ fase: "carregando" });
+    // A gravação continua guardada até a sessão se confirmar: outra saída
+    // (Voltar, Avançar, Voltar) espera a mesma gravação e renova de novo.
     const g = gravacao.current;
-    gravacao.current = null;
+    const resolvida = () => {
+      if (gravacao.current === g) gravacao.current = null;
+      return true;
+    };
     const preparar = async () => {
-      if (!g || g.login !== usuarioAtual.current) return true;
+      if (!g) return true;
+      if (g.login !== usuarioAtual.current) return resolvida();
       const falta = await g.fim.catch((): RenovacaoQueFalta => null);
-      if (!falta) return true;
-      return renovarSessao(falta.academiaId).catch(() => false).then((ok) => {
-        if (!ok && minha === geracao.current) setEstado({ fase: "sessao_pendente", academiaId: falta.academiaId });
-        return ok;
-      });
+      if (!falta) return resolvida();
+      const ok = await renovarSessao(falta.academiaId).catch(() => false);
+      if (ok) return resolvida();
+      if (minha === geracao.current) setEstado({ fase: "sessao_pendente", academiaId: falta.academiaId });
+      return false;
     };
     void preparar().then((ok) => {
       if (ok && minha === geracao.current) void carregar();
@@ -341,7 +347,10 @@ export const PainelApp: React.FC = () => {
         .catch(() => false)
         .then((ok) => {
           if (minha !== geracao.current) return;
-          if (ok) void carregar(academiaId);
+          if (ok) {
+            gravacao.current = null;
+            void carregar(academiaId);
+          }
           else setEstado({ fase: "sessao_pendente", academiaId, tentouDeNovo: true });
         });
     };

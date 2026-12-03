@@ -4,7 +4,7 @@
 -- Academias A e B (ativas) e S (suspensa).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(153);
+select plan(158);
 
 -- ---------------------------------------------------------------------
 -- Auxiliares
@@ -533,6 +533,13 @@ select public.__como('e7c00000-0000-4000-8000-0000000000a2');
 select is((select count(*) from public.convites_equipe where academia_id <> 'e7c00000-0000-4000-8000-00000000000a'),
   0::bigint, 'admin de A não lê convites de B nem de S');
 select ok((select count(*) from public.convites_equipe) >= 10, 'admin de A lê os convites de A');
+select is((select count(*) from public.convites_pendentes_da_academia('e7c00000-0000-4000-8000-00000000000a')),
+          (select count(*) from public.convites_equipe where academia_id = 'e7c00000-0000-4000-8000-00000000000a' and status = 'pendente'),
+  'convites_pendentes_da_academia: os pendentes de A, para o admin (com o campo de_quem_pode calculado)');
+select ok(not exists (select 1 from public.convites_pendentes_da_academia('e7c00000-0000-4000-8000-00000000000a') where de_quem_pode is null),
+  'convites_pendentes_da_academia: de_quem_pode sempre preenchido');
+select is(public.__hint_de($$select * from public.convites_pendentes_da_academia('e7c00000-0000-4000-8000-00000000000b')$$),
+  'sem_permissao', 'admin de A não lista os convites de B');
 select throws_ok($$update public.convites_equipe set papel = 'admin'$$, '42501', null,
   'update direto em convites_equipe: permissão negada');
 select is((select string_agg(email || ':' || papel || case when ativo then '' else '-' end, ',' order by email collate "C")
@@ -616,6 +623,10 @@ select public.__como('e7c00000-0000-4000-8000-0000000000a3');
 select is((select count(*) from public.convites_equipe), 0::bigint, 'professor não lê convites');
 select is(public.__hint_de($$select * from public.equipe_da_academia('e7c00000-0000-4000-8000-00000000000a')$$),
   'sem_permissao', 'professor não lista a equipe');
+select is(public.__hint_de($$select * from public.convites_pendentes_da_academia('e7c00000-0000-4000-8000-00000000000a')$$),
+  'sem_permissao', 'professor não lista os convites');
+select ok(not has_function_privilege('anon', 'public.convites_pendentes_da_academia(uuid)', 'EXECUTE'),
+  'anon não executa convites_pendentes_da_academia');
 
 select public.__como('e7c00000-0000-4000-8000-0000000000d1');
 select is((select string_agg(academia_nome || ':' || papel, ',') from public.meus_convites()),

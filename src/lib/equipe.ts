@@ -96,13 +96,9 @@ export async function listarEquipe(academiaId: string): Promise<Membro[]> {
 
 export async function listarConvitesPendentes(academiaId: string): Promise<ConvitePendente[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
-    .from("convites_equipe")
-    .select("id, email, papel, expira_em, convite_de_quem_pode")
-    .eq("academia_id", academiaId)
-    .eq("status", "pendente")
-    .order("created_at")
-    .order("id");
+  // RPC, não a tabela: convite_de_quem_pode não é executável por quem chama,
+  // e a RPC confere o papel antes de calculá-lo.
+  const { data, error } = await supabase.rpc("convites_pendentes_da_academia", { p_academia_id: academiaId });
   if (error) throw error;
   return (data ?? [])
     .filter((c) => ehPapelEquipe(c.papel))
@@ -111,7 +107,7 @@ export async function listarConvitesPendentes(academiaId: string): Promise<Convi
       email: c.email,
       papel: c.papel as PapelEquipe,
       expira_em: c.expira_em,
-      de_quem_pode: c.convite_de_quem_pode === true,
+      de_quem_pode: c.de_quem_pode === true,
     }));
 }
 
