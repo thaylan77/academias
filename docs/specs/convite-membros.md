@@ -386,6 +386,16 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   transação própria (`registrar_tentativa_senha_interna`): no máximo 5 por
   conta em 15 minutos; a partir daí, 429 `limite_tentativas`.
   Sucesso: `{ ok: true }`, e o front renova a sessão.
+  Resposta perdida (sem código): o front confere a prova desta sessão. Sem
+  ela, a tentativa pode ainda chegar ao banco e sobrescrever uma senha
+  nova da mesma sessão, então a sessão não grava outra senha, nem depois
+  de recarregar a página: a marca fica no navegador, presa ao
+  `session_id`, gravada antes do envio e apagada só com a resposta
+  definitiva ou com a prova. A única saída é pedir um link novo (link
+  mágico para `/painel/convites`, sem criar conta, porque o do convite é
+  de uso único) e sair de todos os aparelhos (`signOut` global). Como a
+  função exige a sessão viva com trava, a tentativa atrasada termina antes
+  da saída ou é recusada.
 
 **Dependência de ambiente:** o SMTP padrão do Supabase só entrega para os
 e-mails da equipe do projeto e tem limite baixo por hora. Para convidar

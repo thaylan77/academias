@@ -3,12 +3,15 @@ import {
   MeuConvite,
   Resultado,
   aceitarConvite,
+  avisoDoLinkNovo,
   definirSenha,
+  enviarLinkNovo,
   listarMeusConvites,
   meuConviteAceito,
   recusarConvite,
   renovarSessao,
   senhaGravada,
+  senhaSemResposta,
   situacaoDaConta,
   validarSenha,
 } from "../../lib/convites";
@@ -36,8 +39,9 @@ const DIA_E_MES = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "lon
 // repete o aceite antes de renovar ou de liberá-lo (retomarAceite).
 // "senha_incerta": a resposta da senha se perdeu e a prova não apareceu. A
 // tentativa pode ainda chegar ao banco e sobrescrever uma senha nova: esta
-// sessão não grava outra. A tela só oferece sair de todos os aparelhos e
-// entrar de novo pelo link (a saída global derruba a sessão da tentativa).
+// sessão não grava outra, nem depois de recarregar a página (a marca fica no
+// navegador). A tela só oferece um link novo, que sai de todos os aparelhos
+// (a saída global derruba a sessão da tentativa).
 // `nome` falta quando a pendência veio de uma montagem anterior da tela.
 type Pendente =
   | { tipo: "senha" }
@@ -111,14 +115,15 @@ export async function concluirRenovacao(
  * `gravacaoAnterior`: gravação de uma montagem anterior (a pessoa saiu e
  * voltou com ela ainda correndo, ou com a renovação pendente). A tela não
  * começa outra antes de ela terminar e herda a renovação que faltar.
- * `aoSairDeTodos`: a saída global do painel, a única saída da senha incerta.
+ * `aoSairDeTodos`: a saída global do painel, com o aviso para a tela de login;
+ * é a única saída da senha incerta, depois de mandar um link novo.
  */
 export const ConvitesTela: React.FC<{
   aoAceitar: (academiaId: string) => void;
   aoIrParaPainel: () => void;
   aoGravar?: (fim: Promise<RenovacaoQueFalta>) => void;
   gravacaoAnterior?: Promise<RenovacaoQueFalta>;
-  aoSairDeTodos?: () => void;
+  aoSairDeTodos?: (aviso: string) => void;
 }> = ({ aoAceitar, aoIrParaPainel, aoGravar, gravacaoAnterior, aoSairDeTodos }) => {
   // Roda a gravação e a entrega ao painel antes de esperar por ela.
   const gravando = (fazer: () => Promise<RenovacaoQueFalta>) => {
@@ -146,14 +151,21 @@ export const ConvitesTela: React.FC<{
 
   // Carrega a situação da conta e os convites. Com `manterSeFalhar`, uma falha
   // não troca a tela já carregada pelo erro (recarga depois de uma ação).
-  const carregar = useCallback(async (manterSeFalhar = false) => {
+  // `conferirSenha`: confere uma senha desta sessão que ficou sem resposta
+  // (outra montagem, ou antes de recarregar a página). Não na carga que corre
+  // junto com uma gravação herdada, ainda a caminho: ela confere ao terminar.
+  const carregar = useCallback(async (manterSeFalhar = false, conferirSenha = false) => {
     const minha = ++geracao.current;
     try {
       const conta = await situacaoDaConta();
       const novo: Estado = conta.sessao
         ? { fase: "pronto", definirSenha: conta.definirSenha, convites: await listarMeusConvites() }
         : { fase: "sem_sessao" };
-      if (minha === geracao.current) setEstado(novo);
+      const senha = conta.sessao && conferirSenha ? await senhaSemResposta() : null;
+      if (minha !== geracao.current) return;
+      setEstado(novo);
+      if (senha === "incerta") setPendente({ tipo: "senha_incerta" });
+      else if (senha === "gravada") setPendente((p) => p ?? { tipo: "senha" });
     } catch {
       if (minha !== geracao.current) return;
       if (manterSeFalhar) {
@@ -164,16 +176,16 @@ export const ConvitesTela: React.FC<{
     }
   }, []);
 
+  // Gravação herdada de uma montagem anterior: trava as ações até ela
+  // terminar e assume a renovação que ainda faltar. Lida só na montagem.
+  const herdada = useRef(gravacaoAnterior);
   useEffect(() => {
-    carregar();
+    carregar(false, !herdada.current);
     return () => {
       geracao.current++;
     };
   }, [carregar]);
 
-  // Gravação herdada de uma montagem anterior: trava as ações até ela
-  // terminar e assume a renovação que ainda faltar. Lida só na montagem.
-  const herdada = useRef(gravacaoAnterior);
   useEffect(() => {
     const anterior = herdada.current;
     if (!anterior) return;
@@ -189,7 +201,7 @@ export const ConvitesTela: React.FC<{
         } else if (falta?.academiaId) setPendente({ tipo: "aceite", academiaId: falta.academiaId });
         else if (falta?.incerto) setPendente({ tipo: "senha_incerta" });
         else if (falta) setPendente({ tipo: "senha" });
-        await carregar(true);
+        await carregar(true, true);
       })
       .finally(() => {
         if (!vale) return;
@@ -377,6 +389,18 @@ export const ConvitesTela: React.FC<{
       setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
     });
 
+  // Senha incerta: o link do convite já foi usado. Manda um link novo e só
+  // então sai de todos os aparelhos; sem o link, a sessão continua (travada).
+  const pedirLinkNovo = () =>
+    executar(async () => {
+      const res = await enviarLinkNovo();
+      if (!res.sucesso) {
+        setAviso({ linha: "pendente", tipo: "erro", texto: res.mensagem });
+        return;
+      }
+      aoSairDeTodos?.(avisoDoLinkNovo(res.email));
+    });
+
   // Renova de novo, sem repetir a senha nem o aceite. No aceite incerto,
   // repete o aceite até uma resposta definitiva.
   const retomar = (p: Exclude<Pendente, { tipo: "senha_incerta" }>) =>
@@ -440,7 +464,7 @@ export const ConvitesTela: React.FC<{
       case "senha_incerta":
         return {
           frase: "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada.",
-          nota: "Para não ficar com duas senhas em disputa, esta sessão não salva outra. Saia de todos os aparelhos e abra de novo o link do e-mail do convite.",
+          nota: "Para não ficar com duas senhas em disputa, esta sessão não salva outra. Peça um link novo: ele chega no seu e-mail, e esta sessão termina em todos os aparelhos.",
         };
       case "aceite":
         return {
@@ -460,8 +484,8 @@ export const ConvitesTela: React.FC<{
       <p className="text-sm text-zinc-200">{bloqueio.frase}</p>
       {pendente.tipo === "senha_incerta" ? (
         aoSairDeTodos && (
-          <Button size="sm" variant="outline" className="mt-3" disabled={ocupado} onClick={aoSairDeTodos}>
-            Sair de todos os aparelhos
+          <Button size="sm" variant="outline" className="mt-3" disabled={ocupado} onClick={pedirLinkNovo}>
+            Receber um link novo
           </Button>
         )
       ) : (
@@ -538,7 +562,7 @@ export const ConvitesTela: React.FC<{
             {/* Senha incerta: outra senha nesta sessão poderia ser sobrescrita
                 pela tentativa que ainda chegar ao banco. */}
             {pendente?.tipo === "senha_incerta" ? (
-              <p className="text-sm text-zinc-400">Depois de sair, a senha é criada pelo link do e-mail.</p>
+              <p className="text-sm text-zinc-400">A senha é criada pelo link novo do e-mail.</p>
             ) : (
               <FormSenha ocupado={ocupado} erroDoServidor={aviso?.linha === "senha" ? aviso.texto : null}
                 aoEditar={() => { if (aviso?.linha === "senha") setAviso(null); }} aoSalvar={salvarSenha} />

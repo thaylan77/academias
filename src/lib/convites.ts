@@ -191,6 +191,66 @@ function claimsDoToken(token: string): Record<string, unknown> | null {
   }
 }
 
+/** O session_id do token atual (a sessão que a concluir-senha trava). */
+async function idDaSessao(): Promise<string | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  const claims = data.session ? claimsDoToken(data.session.access_token) : null;
+  return typeof claims?.session_id === "string" ? claims.session_id : null;
+}
+
+// Senha enviada sem resposta definitiva, por sessão. Fica no navegador para
+// sobreviver à recarga da página: a tentativa pode ainda chegar ao banco, e
+// outra senha na mesma sessão poderia ser sobrescrita por ela. Gravada antes
+// do envio; sai com a resposta definitiva ou com a prova da gravação.
+const CHAVE_SENHA_ENVIADA = "honorteam:senha-sem-resposta";
+
+function lerSenhaEnviada(): string | null {
+  try {
+    return localStorage.getItem(CHAVE_SENHA_ENVIADA);
+  } catch {
+    return null;
+  }
+}
+
+function marcarSenhaEnviada(sessaoId: string) {
+  try {
+    localStorage.setItem(CHAVE_SENHA_ENVIADA, sessaoId);
+  } catch {
+    /* sem armazenamento: vale só a tela aberta */
+  }
+}
+
+function esquecerSenhaEnviada() {
+  try {
+    localStorage.removeItem(CHAVE_SENHA_ENVIADA);
+  } catch {
+    /* nada guardado */
+  }
+}
+
+/**
+ * Uma senha desta sessão ficou sem resposta (em outra montagem da tela ou
+ * antes de recarregar a página)? "incerta": a prova não apareceu (ou não deu
+ * para conferir), e a sessão não pode gravar outra; "gravada": a prova
+ * apareceu, só falta renovar; null: nada pendente nesta sessão.
+ */
+export async function senhaSemResposta(): Promise<"incerta" | "gravada" | null> {
+  const marca = lerSenhaEnviada();
+  if (!marca) return null;
+  const sessaoId = await idDaSessao().catch(() => undefined);
+  if (sessaoId === undefined) return "incerta";
+  // Marca de outra sessão: a senha gravada numa sessão nova apaga as outras,
+  // e a tentativa antiga não grava mais nada depois dela.
+  if (sessaoId !== marca) {
+    esquecerSenhaEnviada();
+    return null;
+  }
+  const gravada = await senhaGravada().catch(() => null);
+  return gravada ? "gravada" : "incerta";
+}
+
 /**
  * A prova de senha desta sessão chegou a ser gravada? Mesma conferência do
  * aceite no banco (menos o hash, que o front não lê): a prova é da sessão do
@@ -213,23 +273,64 @@ export async function senhaGravada(): Promise<boolean> {
   const { data, error } = await supabase.auth.getUser();
   if (error) throw error;
   const app = data.user?.app_metadata ?? {};
-  return (
+  const gravada =
     app.definir_senha !== true &&
     app.senha_redefinida_sessao === sessaoId &&
-    Number(app.senha_redefinida_em) >= Math.max(...links)
-  );
+    Number(app.senha_redefinida_em) >= Math.max(...links);
+  // Com a prova, a tentativa sem resposta desta sessão já terminou.
+  if (gravada && lerSenhaEnviada() === sessaoId) esquecerSenhaEnviada();
+  return gravada;
 }
 
 export async function definirSenha(senha: string): Promise<Resultado> {
   if (!supabase) return falha(null);
+  // Marca antes do envio: se a resposta se perder (ou a página recarregar
+  // no meio), a sessão segue sem gravar outra senha.
+  const sessaoId = await idDaSessao().catch(() => null);
+  if (sessaoId) marcarSenhaEnviada(sessaoId);
   try {
     const { error } = await supabase.functions.invoke("concluir-senha", { body: { senha } });
-    if (error) return falha(await hintDaFuncao(error));
+    if (error) {
+      const hint = await hintDaFuncao(error);
+      // Recusa com código: resposta definitiva, nada ficou a caminho.
+      if (hint) esquecerSenhaEnviada();
+      return falha(hint);
+    }
   } catch {
     return falha(null);
   }
+  esquecerSenhaEnviada();
   // A senha já está gravada: uma falha na renovação não a desfaz.
   return { sucesso: true, sessaoRenovada: await renovarSessao() };
+}
+
+/** Aviso da tela de login depois de pedir o link novo e sair. */
+export const avisoDoLinkNovo = (email: string) =>
+  `Enviamos um link novo para ${email}. Abra o e-mail para criar a senha e aceitar o convite.`;
+
+/**
+ * Link novo para /painel/convites, para quem precisa sair da sessão da senha
+ * incerta: o link do convite é de uso único. Não cria conta.
+ */
+export async function enviarLinkNovo(): Promise<{ sucesso: true; email: string } | { sucesso: false; mensagem: string }> {
+  const MSG = "Não foi possível enviar o link. Verifique a conexão e tente de novo.";
+  if (!supabase) return { sucesso: false, mensagem: MSG };
+  try {
+    const { data } = await supabase.auth.getSession();
+    const email = data.session?.user.email;
+    if (!email) return { sucesso: false, mensagem: MSG };
+    const { error } = await supabase.auth.signInWithOtp({
+      email,
+      options: { shouldCreateUser: false, emailRedirectTo: `${window.location.origin}/painel/convites` },
+    });
+    if (!error) return { sucesso: true, email };
+    if (error.status === 429) {
+      return { sucesso: false, mensagem: "Muitos pedidos seguidos. Espere um minuto e peça o link de novo." };
+    }
+    return { sucesso: false, mensagem: MSG };
+  } catch {
+    return { sucesso: false, mensagem: MSG };
+  }
 }
 
 export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {

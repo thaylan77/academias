@@ -18,7 +18,7 @@ import {
   sairDoPainel,
   usuarioDaSessao,
 } from "../../lib/painel";
-import { listarMeusConvites } from "../../lib/convites";
+import { avisoDoLinkNovo, enviarLinkNovo, listarMeusConvites } from "../../lib/convites";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -71,7 +71,7 @@ function ehCliqueSimples(e: React.MouseEvent): boolean {
 
 type Estado =
   | { fase: "carregando" }
-  | { fase: "login" }
+  | { fase: "login"; aviso?: string }
   // Há sessão guardada, mas não deu para confirmá-la ou carregar as academias
   // (rede, Auth fora do ar): nada de dados, nem de formulário fingindo que saiu.
   | { fase: "falha_ao_carregar" }
@@ -82,7 +82,16 @@ type Estado =
   // Saiu de /painel/convites com a senha salva ou o convite aceito, mas a
   // sessão ainda não vale para os vínculos afetados: o painel só abre depois
   // de renovar (`academiaId`: o vínculo aceito; sem ele, todos).
-  | { fase: "sessao_pendente"; academiaId?: string; conviteId?: string; incerto?: true; tentouDeNovo?: true }
+  | {
+      fase: "sessao_pendente";
+      academiaId?: string;
+      conviteId?: string;
+      incerto?: true;
+      tentouDeNovo?: true;
+      /** Senha incerta: o link novo sendo enviado, ou a falha ao enviar. */
+      enviandoLink?: true;
+      erroDoLink?: string;
+    }
   | { fase: "pronto"; academias: AcademiaDoMembro[] };
 
 export const PainelApp: React.FC = () => {
@@ -254,7 +263,8 @@ export const PainelApp: React.FC = () => {
   }, [estado, caminho, substituir]);
 
   // `global`: encerra no servidor todas as sessões do login (senha incerta).
-  const encerrar = async (escopo: "local" | "global") => {
+  // `aviso`: mostrado na tela de login (o link novo da senha incerta).
+  const encerrar = async (escopo: "local" | "global", aviso?: string) => {
     saindo.current = true;
     geracao.current++;
     gravacao.current = null;
@@ -274,10 +284,10 @@ export const PainelApp: React.FC = () => {
     // Se a sessão pode ter ficado guardada, não finge que saiu: esconde a
     // academia e pede nova tentativa (computador compartilhado da recepção).
     saidaFalhou.current = !saiu;
-    setEstado(saiu ? { fase: "login" } : { fase: "falha_ao_sair" });
+    setEstado(saiu ? { fase: "login", ...(aviso ? { aviso } : {}) } : { fase: "falha_ao_sair" });
   };
   const sair = () => encerrar("local");
-  const sairDeTodos = () => encerrar("global");
+  const sairDeTodos = (aviso?: string) => encerrar("global", aviso);
 
   // Login pelo formulário. O resultado só vale se nada mudou enquanto ele
   // corria: nenhuma carga mais nova (saída, troca de usuário, outra tentativa)
@@ -364,6 +374,19 @@ export const PainelApp: React.FC = () => {
     // Senha com a resposta perdida e sem prova: a tentativa pode ainda chegar
     // ao banco. Só a saída global (que derruba a sessão dela) e o link de novo.
     const senhaIncerta = incerto && !academiaId;
+    // O link do convite já foi usado: manda um novo e só então sai de todos
+    // os aparelhos. Sem o link, fica aqui com o erro.
+    const pedirLinkNovo = async () => {
+      const minha = ++geracao.current;
+      setEstado({ fase: "sessao_pendente", incerto: true, enviandoLink: true });
+      const res = await enviarLinkNovo();
+      if (minha !== geracao.current) return;
+      if (!res.sucesso) {
+        setEstado({ fase: "sessao_pendente", incerto: true, erroDoLink: res.mensagem });
+        return;
+      }
+      await sairDeTodos(avisoDoLinkNovo(res.email));
+    };
     const tentarDeNovo = () => {
       const minha = ++geracao.current;
       setEstado({ fase: "carregando" });
@@ -379,17 +402,18 @@ export const PainelApp: React.FC = () => {
       });
     };
     return (
-      <Moldura aoSair={senhaIncerta ? sairDeTodos : sair}>
+      <Moldura aoSair={senhaIncerta ? () => sairDeTodos() : sair}>
         <div role="alert" className="max-w-lg mx-auto border-l-2 border-red-500 pl-4">
           <p className="text-sm text-zinc-200">
             {incerto
               ? academiaId
                 ? "A conexão caiu durante o aceite do convite, e não deu para saber se ele foi gravado. O painel abre depois de tentar de novo."
-                : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Saia de todos os aparelhos e abra de novo o link do e-mail do convite."
+                : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Peça um link novo: ele chega no seu e-mail, e esta sessão termina em todos os aparelhos."
               : academiaId
                 ? "O convite foi aceito, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."
                 : "A senha foi salva, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."}
           </p>
+          {estado.erroDoLink && <p className="mt-2 text-sm text-red-400">{estado.erroDoLink}</p>}
           {estado.tentouDeNovo && !senhaIncerta && (
             <p className="mt-2 text-sm text-red-400">
               {incerto ? "A conexão ainda não voltou. Tente de novo em instantes." : "Ainda não foi possível atualizar a sessão."}
@@ -403,7 +427,7 @@ export const PainelApp: React.FC = () => {
         </div>
         <div className="flex justify-center gap-3 mt-6">
           {senhaIncerta ? (
-            <Button onClick={sairDeTodos}>Sair de todos os aparelhos</Button>
+            <Button onClick={pedirLinkNovo} disabled={estado.enviandoLink}>Receber um link novo</Button>
           ) : (
             <>
               <Button onClick={tentarDeNovo}>{incerto ? "Tentar de novo" : "Atualizar a sessão"}</Button>
@@ -481,7 +505,7 @@ export const PainelApp: React.FC = () => {
 
   if (estado.fase === "login") {
     return (
-      <LoginPainel entrar={entrar} />
+      <LoginPainel entrar={entrar} aviso={estado.aviso} />
     );
   }
 
@@ -693,7 +717,8 @@ const EscolhaDeAcademia: React.FC<{
 const LoginPainel: React.FC<{
   // `null`: tentativa descartada porque a sessão mudou no meio.
   entrar: (email: string, senha: string) => Promise<ResultadoEntrada | null>;
-}> = ({ entrar }) => {
+  aviso?: string;
+}> = ({ entrar, aviso }) => {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState<string | null>(null);
@@ -716,6 +741,7 @@ const LoginPainel: React.FC<{
           <CardDescription>Entre com o e-mail e a senha da sua conta da academia.</CardDescription>
         </CardHeader>
         <CardContent>
+          {aviso && <p role="status" className="mb-4 text-sm text-emerald-400">{aviso}</p>}
           <form onSubmit={enviar} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="painel-email">E-mail</Label>

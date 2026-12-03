@@ -936,3 +936,98 @@ Deno.test({
     assertEquals((await emailsPara(endereco)).length, 0, "nenhum e-mail saiu");
   },
 });
+
+/** Links de verificação dos e-mails do endereço; espera até haver `quantos`. */
+async function linksPara(endereco: string, quantos: number): Promise<string[]> {
+  for (let i = 0; i < 50; i++) {
+    const links = (await emailsPara(endereco))
+      .map((x) => x.replace(/&amp;/g, "&").match(/https?:\/\/[^\s"'<>]+\/auth\/v1\/verify\?[^\s"'<>]+/)?.[0])
+      .filter((l): l is string => !!l);
+    if (links.length >= quantos) return links;
+    await new Promise((ok) => setTimeout(ok, 200));
+  }
+  return [];
+}
+
+/** Abre o link como o navegador: a sessão vem no fragmento do redirect (ou não vem). */
+async function abrirLink(link: string) {
+  const abre = await fetch(link, { redirect: "manual" });
+  await abre.body?.cancel();
+  const destino = abre.headers.get("Location") ?? "";
+  const fragmento = new URLSearchParams(destino.split("#")[1] ?? "");
+  return { destino, acesso: fragmento.get("access_token"), renovacao: fragmento.get("refresh_token") };
+}
+
+Deno.test({
+  name: "senha com a resposta perdida: link novo, saída global, tentativa atrasada recusada e senha pelo link novo",
+  ignore: !ativo,
+  async fn() {
+    const { token, academiaId } = await prepararDono("perdida");
+    const funcoes = `${url}/functions/v1`;
+    const convidado = email("perdida");
+    const r = await fetch(`${funcoes}/convidar-membro`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, apikey: anonKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ academia_id: academiaId, email: convidado, papel: "professor" }),
+    });
+    const corpo = await r.json();
+    assertEquals(r.status, 200, JSON.stringify(corpo));
+
+    // Sessão A, aberta pelo link do convite. O link é de uso único.
+    const [linkDoConvite] = await linksPara(convidado, 1);
+    assert(linkDoConvite, "o convite chegou");
+    const a = await abrirLink(linkDoConvite);
+    assert(a.acesso && a.renovacao, "o link do convite abre a sessão");
+    const reuso = await abrirLink(linkDoConvite);
+    assertEquals(reuso.acesso, null, "o link do convite não abre uma segunda sessão");
+    const clienteA = novoAnon();
+    const sa = await clienteA.auth.setSession({ access_token: a.acesso, refresh_token: a.renovacao });
+    if (sa.error) throw sa.error;
+    const senhaPedido = (acesso: string, senha: string) =>
+      fetch(`${funcoes}/concluir-senha`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${acesso}`, apikey: anonKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ senha }),
+      });
+
+    // A tela, com a resposta da senha perdida e sem a prova: pede o link novo
+    // (sem criar conta) e só então sai de todos os aparelhos.
+    await new Promise((ok) => setTimeout(ok, 1100)); // intervalo mínimo entre e-mails
+    const otp = await clienteA.auth.signInWithOtp({
+      email: convidado,
+      options: { shouldCreateUser: false, emailRedirectTo: "http://127.0.0.1:3000/painel/convites" },
+    });
+    assertEquals(otp.error, null, JSON.stringify(otp.error));
+    const saida = await clienteA.auth.signOut({ scope: "global" });
+    assertEquals(saida.error, null, JSON.stringify(saida.error));
+
+    // A tentativa atrasada da sessão A chega depois da saída: o token ainda
+    // não venceu, mas a sessão não existe mais, e nada é gravado.
+    const atrasada = await senhaPedido(a.acesso, "senha-atrasada-1");
+    const corpoAtrasada = await atrasada.json();
+    assert(atrasada.status !== 200, `a tentativa atrasada é recusada (${atrasada.status} ${JSON.stringify(corpoAtrasada)})`);
+    const comAtrasada = await novoAnon().auth.signInWithPassword({ email: convidado, password: "senha-atrasada-1" });
+    assert(comAtrasada.error, "a senha da tentativa atrasada não vale");
+
+    // O link novo chega, leva a /painel/convites e abre a sessão B.
+    const links = await linksPara(convidado, 2);
+    const linkNovo = links.find((l) => l !== linkDoConvite);
+    assert(linkNovo, "o link novo chegou");
+    const b = await abrirLink(linkNovo);
+    assert(b.destino.startsWith("http://127.0.0.1:3000/painel/convites"), `o link novo leva aos convites (${b.destino})`);
+    assert(b.acesso && b.renovacao, "o link novo abre a sessão");
+    const clienteB = novoAnon();
+    const sb = await clienteB.auth.setSession({ access_token: b.acesso, refresh_token: b.renovacao });
+    if (sb.error) throw sb.error;
+
+    // Na sessão B, a senha é gravada e o convite é aceito.
+    const s = await senhaPedido(b.acesso, "senha-do-link-novo-1");
+    assertEquals([s.status, await s.json()], [200, { ok: true }]);
+    const renovada = await clienteB.auth.refreshSession();
+    if (renovada.error) throw renovada.error;
+    const aceite = await clienteB.rpc("aceitar_convite", { p_convite_id: corpo.convite_id });
+    assertEquals(aceite.error, null, JSON.stringify(aceite.error));
+    const login = await novoAnon().auth.signInWithPassword({ email: convidado, password: "senha-do-link-novo-1" });
+    assertEquals(login.error, null, "a senha gravada pelo link novo vale no login");
+  },
+});

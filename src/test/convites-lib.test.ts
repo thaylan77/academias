@@ -11,16 +11,24 @@ const falso = vi.hoisted(() => ({
   token: { valor: "" },
   usuario: vi.fn(),
   rpc: vi.fn(),
+  invoke: vi.fn(),
+  otp: vi.fn(),
+  email: { valor: "ana@a.test" as string | undefined },
 }));
 
 vi.mock("../lib/supabase", () => ({
   supabase: {
     auth: {
-      getSession: async () => ({ data: { session: { user: { id: "u1" }, access_token: falso.token.valor } }, error: null }),
+      getSession: async () => ({
+        data: { session: { user: { id: "u1", email: falso.email.valor }, access_token: falso.token.valor } },
+        error: null,
+      }),
+      signInWithOtp: falso.otp,
       getUser: falso.usuario,
       refreshSession: falso.refresh,
     },
     rpc: falso.rpc,
+    functions: { invoke: falso.invoke },
     from: () => {
       // Consulta encadeada (.select().eq()...): qualquer número de filtros.
       const consulta = {
@@ -33,7 +41,7 @@ vi.mock("../lib/supabase", () => ({
   },
 }));
 
-import { meuConviteAceito, renovarSessao, senhaGravada } from "../lib/convites";
+import { definirSenha, enviarLinkNovo, meuConviteAceito, renovarSessao, senhaGravada, senhaSemResposta } from "../lib/convites";
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
 const antesDoMarco = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: null });
@@ -156,5 +164,101 @@ describe("convites: meuConviteAceito (decide pelo id do convite)", () => {
   it("falha na consulta: erro (a tela fica incerta)", async () => {
     falso.rpc.mockResolvedValue({ data: null, error: new Error("rede") });
     await expect(meuConviteAceito("c1")).rejects.toThrow("rede");
+  });
+});
+
+describe("convites: senha sem resposta guardada no navegador (sobrevive à recarga)", () => {
+  const LINK = 1_700_000_000;
+  const CHAVE = "honorteam:senha-sem-resposta";
+  const recusa = (erro: string) => ({ data: null, error: { context: new Response(JSON.stringify({ erro }), { status: 400 }) } });
+  beforeEach(() => {
+    localStorage.clear();
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: LINK }] });
+    falso.usuario.mockReset().mockResolvedValue({ data: { user: { app_metadata: { definir_senha: true } } }, error: null });
+    falso.invoke.mockReset();
+    falso.refresh.mockReset().mockResolvedValue({ error: null });
+    falso.vinculos.mockReset().mockReturnValue([]);
+  });
+
+  it("marca a sessão antes do envio; a resposta perdida (erro sem corpo ou exceção) deixa a marca", async () => {
+    let durante: string | null = null;
+    falso.invoke.mockImplementation(async () => {
+      durante = localStorage.getItem(CHAVE);
+      return { data: null, error: new Error("rede") };
+    });
+    expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null });
+    expect(durante).toBe("s1");
+    expect(localStorage.getItem(CHAVE)).toBe("s1");
+
+    localStorage.clear();
+    falso.invoke.mockRejectedValue(new Error("rede"));
+    await definirSenha("senha-forte-1");
+    expect(localStorage.getItem(CHAVE)).toBe("s1");
+  });
+
+  it("resposta definitiva (recusa com código ou sucesso) apaga a marca", async () => {
+    falso.invoke.mockResolvedValue(recusa("senha_repetida"));
+    expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: "senha_repetida" });
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+
+    falso.invoke.mockResolvedValue({ data: {}, error: null });
+    expect(await definirSenha("senha-forte-1")).toEqual({ sucesso: true, sessaoRenovada: true });
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+  });
+
+  it("sem marca: nada pendente", async () => {
+    expect(await senhaSemResposta()).toBeNull();
+  });
+
+  it("marca desta sessão sem a prova: incerta; com a prova: gravada, e a marca sai", async () => {
+    localStorage.setItem(CHAVE, "s1");
+    expect(await senhaSemResposta()).toBe("incerta");
+    expect(localStorage.getItem(CHAVE)).toBe("s1");
+
+    falso.usuario.mockResolvedValue({ data: { user: { app_metadata: { senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 5 } } }, error: null });
+    expect(await senhaSemResposta()).toBe("gravada");
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+  });
+
+  it("prova que não dá para conferir (sem conexão): incerta", async () => {
+    localStorage.setItem(CHAVE, "s1");
+    falso.usuario.mockResolvedValue({ data: { user: null }, error: new Error("rede") });
+    expect(await senhaSemResposta()).toBe("incerta");
+  });
+
+  it("marca de outra sessão (entrou de novo pelo link): esquecida", async () => {
+    localStorage.setItem(CHAVE, "s0");
+    expect(await senhaSemResposta()).toBeNull();
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+  });
+});
+
+describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => {
+  beforeEach(() => {
+    falso.otp.mockReset();
+    falso.email.valor = "ana@a.test";
+  });
+
+  it("manda o link de acesso para /painel/convites, sem criar conta", async () => {
+    falso.otp.mockResolvedValue({ error: null });
+    expect(await enviarLinkNovo()).toEqual({ sucesso: true, email: "ana@a.test" });
+    expect(falso.otp).toHaveBeenCalledWith({
+      email: "ana@a.test",
+      options: { shouldCreateUser: false, emailRedirectTo: window.location.origin + "/painel/convites" },
+    });
+  });
+
+  it("limite de envios: pede para esperar", async () => {
+    falso.otp.mockResolvedValue({ error: { status: 429 } });
+    expect(await enviarLinkNovo()).toEqual({ sucesso: false, mensagem: expect.stringMatching(/Espere um minuto/) });
+  });
+
+  it("falha de rede ou sessão sem e-mail: não envia", async () => {
+    falso.otp.mockRejectedValue(new Error("rede"));
+    expect(await enviarLinkNovo()).toMatchObject({ sucesso: false });
+    falso.email.valor = undefined;
+    falso.otp.mockReset();
+    expect(await enviarLinkNovo()).toMatchObject({ sucesso: false });
+    expect(falso.otp).not.toHaveBeenCalled();
   });
 });
