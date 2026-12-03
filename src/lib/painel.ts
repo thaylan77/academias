@@ -228,12 +228,15 @@ export async function entrarNoPainel(
  * (um totem, por exemplo). Devolve `false` se a sessão pode ter ficado
  * guardada: com o token vencido e a renovação falhando (rede), o SDK devolve
  * erro antes de remover a sessão, e ela voltaria ao reabrir o painel.
+ * `global`: encerra no servidor todas as sessões do login. É a saída da senha
+ * com a resposta perdida: a tentativa que ainda chegar ao banco não encontra
+ * mais a sessão e é recusada (convite_exige_link).
  */
-export async function sairDoPainel(): Promise<boolean> {
+export async function sairDoPainel(escopo: "local" | "global" = "local"): Promise<boolean> {
   sessaoDemo = false;
   if (!supabase) return true;
   try {
-    const { error } = await supabase.auth.signOut({ scope: "local" });
+    const { error } = await supabase.auth.signOut({ scope: escopo });
     return !error;
   } catch {
     return false;

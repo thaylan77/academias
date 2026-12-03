@@ -312,165 +312,84 @@ describe("Painel: /painel/convites", () => {
     expect(renovar).toHaveBeenCalledWith("acad-leao");
   });
 
-  it("senha com a resposta perdida: repete com a mesma senha; senha já gravada (senha_repetida) e a prova desta sessão decide", async () => {
+  const salvar = async (senha = "senha-forte-1") => {
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: senha } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: senha } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+  };
+  const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir." };
+
+  it("senha com a resposta perdida e a prova desta sessão: dá por salva, sem repetir", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
-    const definir = vi.spyOn(lib, "definirSenha")
-      .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
-      .mockResolvedValueOnce({ sucesso: false, hint: "senha_repetida", mensagem: "Essa já é a sua senha atual. Escolha outra." });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
     vi.spyOn(lib, "senhaGravada").mockResolvedValue(true);
     vi.spyOn(lib, "renovarSessao").mockResolvedValue(false);
     montar();
 
-    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
-
+    await salvar();
     expect(await screen.findByText(/Senha salva, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
-    expect(definir).toHaveBeenCalledTimes(2);
-    expect(definir).toHaveBeenLastCalledWith("senha-forte-1");
+    expect(definir).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
   });
 
-  it("senha com a resposta perdida: uma leitura sem prova (antes da gravação terminar) não encerra; a repetição decide", async () => {
+  it("senha com a resposta perdida e sem a prova: não repete nem aceita outra senha; só Sair (todas as sessões)", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
-    vi.spyOn(lib, "definirSenha")
-      .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
-      .mockResolvedValueOnce({ sucesso: true, sessaoRenovada: true });
-    const prova = vi.spyOn(lib, "senhaGravada").mockResolvedValue(false);
-    montar();
-
-    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
-
-    expect(await screen.findByText("Senha salva. Agora é só aceitar o convite.")).toBeInTheDocument();
-    expect(prova).not.toHaveBeenCalled();
-  });
-
-  it("senha incerta (repetição também perdida): trava o aceite e o painel; Tentar de novo reenvia; senha repetida sem prova é a recusa de sempre", async () => {
-    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
-    const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir." };
-    const definir = vi.spyOn(lib, "definirSenha")
-      .mockResolvedValueOnce(perdida)
-      .mockResolvedValueOnce(perdida)
-      .mockResolvedValueOnce(perdida)
-      .mockResolvedValueOnce({ sucesso: false, hint: "senha_repetida", mensagem: "Essa já é a sua senha atual. Escolha outra." });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
     vi.spyOn(lib, "senhaGravada").mockResolvedValue(false);
-    montar();
+    const aoSairDeTodos = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
 
-    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
-
+    await salvar();
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.getByText(/abra de novo o link do e-mail do convite/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
-    expect(screen.queryByText(/Senha salva/)).not.toBeInTheDocument();
+    expect(definir).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    expect(await screen.findByText("A conexão ainda não voltou. Tente de novo em instantes.")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    expect(await screen.findByText("Essa já é a sua senha atual. Escolha outra.")).toBeInTheDocument();
-    expect(screen.queryByText(/A conexão caiu ao salvar a senha/)).not.toBeInTheDocument();
-    expect(definir).toHaveBeenCalledTimes(4);
-    expect(definir.mock.calls.every(([s]) => s === "senha-forte-1")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Sair de todos os aparelhos" }));
+    expect(aoSairDeTodos).toHaveBeenCalledTimes(1);
   });
 
-
-  it("quinta tentativa gravada com a resposta perdida e a repetição barrada pelo limite: segue incerta até a prova aparecer", async () => {
+  it("senha com a resposta perdida e a prova sem resposta (sem conexão): também só Sair", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
-    const limite = { sucesso: false as const, hint: "limite_tentativas", mensagem: "Muitas tentativas. Espere 15 minutos e tente de novo." };
-    vi.spyOn(lib, "definirSenha")
-      .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
-      .mockResolvedValueOnce(limite)
-      .mockResolvedValueOnce(limite);
-    vi.spyOn(lib, "senhaGravada").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
-    montar();
-
-    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
-
-    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
-    expect(screen.getByText("Muitas tentativas. Espere 15 minutos e tente de novo.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    expect(await screen.findByText("Senha salva. Agora é só aceitar o convite.")).toBeInTheDocument();
-    expect(screen.queryByText(/A conexão caiu ao salvar a senha/)).not.toBeInTheDocument();
-  });
-
-  it("senha incerta guardada: o formulário some e só o \"Tentar de novo\" (com a mesma senha) resolve", async () => {
-    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
-    const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir." };
     vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
-    montar();
+    vi.spyOn(lib, "senhaGravada").mockRejectedValue(new Error("rede"));
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
 
-    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
-
+    await salvar();
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
-    expect(screen.getByText(/A senha enviada ainda está sendo conferida/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sair de todos os aparelhos" })).toBeInTheDocument();
   });
 
-  it("senha incerta herdada (sem a senha): a senha atual recusada (senha_repetida) sem prova não encerra a incerteza", async () => {
-    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
-    vi.spyOn(lib, "definirSenha")
-      .mockResolvedValueOnce({ sucesso: false, hint: "senha_repetida", mensagem: "Essa já é a sua senha atual. Escolha outra." })
-      .mockResolvedValueOnce({ sucesso: false, hint: "limite_tentativas", mensagem: "Muitas tentativas. Espere 15 minutos e tente de novo." });
-    vi.spyOn(lib, "senhaGravada").mockResolvedValue(false);
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} gravacaoAnterior={Promise.resolve({ incerto: true })} />);
+  it("senha_repetida sem resposta perdida antes é a recusa de sempre, sem consultar a prova", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: false, hint: "senha_repetida", mensagem: "Essa já é a sua senha atual. Escolha outra." });
+    const prova = vi.spyOn(lib, "senhaGravada").mockResolvedValue(true);
+    montar();
+
+    await salvar();
+    expect(await screen.findByText("Essa já é a sua senha atual. Escolha outra.")).toBeInTheDocument();
+    expect(prova).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Senha")).toBeInTheDocument();
+  });
+
+  it("senha incerta herdada de outra montagem: sem formulário, só Sair", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    const definir = vi.spyOn(lib, "definirSenha");
+    const aoSairDeTodos = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos}
+      gravacaoAnterior={Promise.resolve({ incerto: true })} />);
 
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
-    expect(screen.getByText(/Digite a senha de novo no formulário/)).toBeInTheDocument();
-    const salvar = (senha: string) => {
-      fireEvent.change(screen.getByLabelText("Senha"), { target: { value: senha } });
-      fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: senha } });
-      fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
-    };
-
-    salvar("senha-atual-a");
-    expect(await screen.findByText("Essa já é a sua senha atual. Escolha outra.")).toBeInTheDocument();
-    expect(screen.getByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
-
-    salvar("senha-forte-1");
-    expect(await screen.findByText("Muitas tentativas. Espere 15 minutos e tente de novo.")).toBeInTheDocument();
-    expect(screen.getByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
-  });
-
-  it("senha incerta herdada e a nova senha também sem resposta: o \"Tentar de novo\" com senha_repetida sem prova não encerra; a prova encerra", async () => {
-    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
-    const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir." };
-    const repetida = { sucesso: false as const, hint: "senha_repetida", mensagem: "Essa já é a sua senha atual. Escolha outra." };
-    vi.spyOn(lib, "definirSenha")
-      .mockResolvedValueOnce(perdida)
-      .mockResolvedValueOnce(perdida)
-      .mockResolvedValueOnce(repetida)
-      .mockResolvedValueOnce(repetida);
-    vi.spyOn(lib, "senhaGravada").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} gravacaoAnterior={Promise.resolve({ incerto: true })} />);
-
-    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-nova-c" } });
-    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-nova-c" } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
-    expect(await screen.findByText(/A senha enviada ainda está sendo conferida/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    expect(await screen.findByText("Essa já é a sua senha atual. Escolha outra.")).toBeInTheDocument();
-    expect(screen.getByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    expect(await screen.findByText("Senha salva. Agora é só aceitar o convite.")).toBeInTheDocument();
-    expect(screen.queryByText(/A conexão caiu ao salvar a senha/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sair de todos os aparelhos" })).toBeEnabled());
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Sair de todos os aparelhos" }));
+    expect(aoSairDeTodos).toHaveBeenCalledTimes(1);
+    expect(definir).not.toHaveBeenCalled();
   });
 });

@@ -863,13 +863,14 @@ describe("Painel da equipe: convites", () => {
     expect(renovar).not.toHaveBeenCalled();
   });
 
-  it("senha incerta e depois Voltar: leitura sem prova não abre o painel; Voltar aos convites pede a senha de novo", async () => {
+  it("senha incerta e depois Voltar: leitura sem prova não abre o painel; só Sair, de todas as sessões", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
-    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
+    const definir = vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
     const prova = vi.spyOn(convites, "senhaGravada").mockResolvedValue(false);
     const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(true);
+    const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
     abrir("/painel/convites");
     render(<PainelApp />);
 
@@ -880,13 +881,36 @@ describe("Painel da equipe: convites", () => {
     const antes = listar.mock.calls.length;
 
     voltarPara("/painel/alpha");
-    expect(await screen.findByText(/Volte aos convites e salve a senha de novo/)).toBeInTheDocument();
+    expect(await screen.findByText(/abra de novo o link do e-mail do convite/)).toBeInTheDocument();
     expect(prova).toHaveBeenCalled();
     expect(listar.mock.calls.length).toBe(antes);
     expect(renovar).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Voltar aos convites" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Tentar de novo|Conferir de novo/ })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Voltar aos convites" }));
-    expect(await screen.findByText(/Digite a senha de novo no formulário/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Senha")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sair de todos os aparelhos" }));
+    await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
+    expect(sair).toHaveBeenCalledWith("global");
+    expect(definir).toHaveBeenCalledTimes(1);
+  });
+
+  it("senha incerta na tela de convites: o Sair do aviso encerra todas as sessões", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
+    vi.spyOn(convites, "senhaGravada").mockResolvedValue(false);
+    const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+    const aviso = (await screen.findByText(/A conexão caiu ao salvar a senha/)).closest("[role=alert]") as HTMLElement;
+
+    fireEvent.click(within(aviso).getByRole("button", { name: "Sair de todos os aparelhos" }));
+    await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
+    expect(sair).toHaveBeenCalledWith("global");
   });
 });

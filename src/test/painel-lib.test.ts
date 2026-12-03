@@ -374,6 +374,13 @@ describe("Academias do login", () => {
     expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 
+  it("sair global encerra no servidor todas as sessões do login", async () => {
+    const cliente = clienteFalso(VINCULOS, {});
+    const lib = await carregarComCliente(cliente);
+    expect(await lib.sairDoPainel("global")).toBe(true);
+    expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "global" });
+  });
+
   it("sair avisa quando a sessão pode ter ficado guardada (erro devolvido ou lançado)", async () => {
     const comErro = clienteFalso(VINCULOS, {});
     // Token vencido e renovação falhando: o SDK devolve erro sem remover a sessão.

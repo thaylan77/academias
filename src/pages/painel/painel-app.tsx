@@ -253,13 +253,14 @@ export const PainelApp: React.FC = () => {
     if (correto !== caminho) substituir(correto);
   }, [estado, caminho, substituir]);
 
-  const sair = async () => {
+  // `global`: encerra no servidor todas as sessões do login (senha incerta).
+  const encerrar = async (escopo: "local" | "global") => {
     saindo.current = true;
     geracao.current++;
     gravacao.current = null;
     let saiu = false;
     try {
-      saiu = await sairDoPainel();
+      saiu = await sairDoPainel(escopo);
     } finally {
       // Invalida também a carga que um aceite tenha começado durante a espera.
       geracao.current++;
@@ -275,6 +276,8 @@ export const PainelApp: React.FC = () => {
     saidaFalhou.current = !saiu;
     setEstado(saiu ? { fase: "login" } : { fase: "falha_ao_sair" });
   };
+  const sair = () => encerrar("local");
+  const sairDeTodos = () => encerrar("global");
 
   // Login pelo formulário. O resultado só vale se nada mudou enquanto ele
   // corria: nenhuma carga mais nova (saída, troca de usuário, outra tentativa)
@@ -339,6 +342,7 @@ export const PainelApp: React.FC = () => {
             // Saiu e voltou com uma gravação deste login ainda sem a sessão
             // confirmada: a tela nova espera por ela, sem começar outra.
             gravacaoAnterior={anterior && anterior.login === doLogin ? anterior.fim : undefined}
+            aoSairDeTodos={sairDeTodos}
             aoAceitar={(academiaId) => {
               if (usuarioAtual.current !== doLogin || saindo.current) return;
               gravacao.current = null;
@@ -357,6 +361,9 @@ export const PainelApp: React.FC = () => {
 
   if (estado.fase === "sessao_pendente") {
     const { academiaId, conviteId, incerto } = estado;
+    // Senha com a resposta perdida e sem prova: a tentativa pode ainda chegar
+    // ao banco. Só a saída global (que derruba a sessão dela) e o link de novo.
+    const senhaIncerta = incerto && !academiaId;
     const tentarDeNovo = () => {
       const minha = ++geracao.current;
       setEstado({ fase: "carregando" });
@@ -372,36 +379,37 @@ export const PainelApp: React.FC = () => {
       });
     };
     return (
-      <Moldura aoSair={sair}>
+      <Moldura aoSair={senhaIncerta ? sairDeTodos : sair}>
         <div role="alert" className="max-w-lg mx-auto border-l-2 border-red-500 pl-4">
           <p className="text-sm text-zinc-200">
             {incerto
               ? academiaId
                 ? "A conexão caiu durante o aceite do convite, e não deu para saber se ele foi gravado. O painel abre depois de tentar de novo."
-                : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Volte aos convites e salve a senha de novo: se ela já tinha sido gravada, a tela confere e segue."
+                : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Saia de todos os aparelhos e abra de novo o link do e-mail do convite."
               : academiaId
                 ? "O convite foi aceito, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."
                 : "A senha foi salva, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."}
           </p>
-          {estado.tentouDeNovo && (
+          {estado.tentouDeNovo && !senhaIncerta && (
             <p className="mt-2 text-sm text-red-400">
               {incerto ? "A conexão ainda não voltou. Tente de novo em instantes." : "Ainda não foi possível atualizar a sessão."}
             </p>
           )}
-          <p className="mt-2 text-xs text-zinc-500">
-            Se não der certo, saia e entre de novo com o seu e-mail e a sua senha.
-          </p>
+          {!senhaIncerta && (
+            <p className="mt-2 text-xs text-zinc-500">
+              Se não der certo, saia e entre de novo com o seu e-mail e a sua senha.
+            </p>
+          )}
         </div>
         <div className="flex justify-center gap-3 mt-6">
-          {incerto && !academiaId ? (
-            <>
-              <Button onClick={() => navegar("/painel/convites")}>Voltar aos convites</Button>
-              <Button variant="outline" onClick={tentarDeNovo}>Conferir de novo</Button>
-            </>
+          {senhaIncerta ? (
+            <Button onClick={sairDeTodos}>Sair de todos os aparelhos</Button>
           ) : (
-            <Button onClick={tentarDeNovo}>{incerto ? "Tentar de novo" : "Atualizar a sessão"}</Button>
+            <>
+              <Button onClick={tentarDeNovo}>{incerto ? "Tentar de novo" : "Atualizar a sessão"}</Button>
+              <Button variant="outline" onClick={sair}>Sair deste aparelho</Button>
+            </>
           )}
-          <Button variant="outline" onClick={sair}>Sair deste aparelho</Button>
         </div>
       </Moldura>
     );
