@@ -41,7 +41,16 @@ vi.mock("../lib/supabase", () => ({
   },
 }));
 
-import { definirSenha, enviarLinkNovo, meuConviteAceito, renovarSessao, senhaGravada, senhaSemResposta } from "../lib/convites";
+import {
+  aceitarConvite,
+  aceitePendente,
+  definirSenha,
+  enviarLinkNovo,
+  meuConviteAceito,
+  renovarSessao,
+  senhaGravada,
+  senhaSemResposta,
+} from "../lib/convites";
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
 const antesDoMarco = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: null });
@@ -196,6 +205,15 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     expect(localStorage.getItem(CHAVE)).toBe("s1");
   });
 
+  it("erro_interno ou código desconhecido: pode ter gravado; a marca fica e a tela trata como resposta perdida", async () => {
+    for (const codigo of ["erro_interno", "codigo_novo"]) {
+      localStorage.clear();
+      falso.invoke.mockResolvedValue({ data: null, error: { context: new Response(JSON.stringify({ erro: codigo }), { status: 500 }) } });
+      expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null });
+      expect(localStorage.getItem(CHAVE)).toBe("s1");
+    }
+  });
+
   it("resposta definitiva (recusa com código ou sucesso) apaga a marca", async () => {
     falso.invoke.mockResolvedValue(recusa("senha_repetida"));
     expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: "senha_repetida" });
@@ -295,5 +313,71 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
     falso.otp.mockReset();
     expect(await enviarLinkNovo()).toMatchObject({ sucesso: false });
     expect(falso.otp).not.toHaveBeenCalled();
+  });
+});
+
+describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)", () => {
+  const CHAVE = "honorteam:aceite-pendente";
+  const marca = () => JSON.parse(localStorage.getItem(CHAVE) ?? "null");
+  const vinculoA = [{ academia_id: "a", papel: "professor", academias: { id: "a" } }];
+  beforeEach(() => {
+    localStorage.clear();
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: 1 }] });
+    falso.rpc.mockReset();
+    falso.refresh.mockReset().mockResolvedValue({ error: null });
+    falso.vinculos.mockReset().mockReturnValue(vinculoA);
+  });
+
+  it("marca antes do envio; resposta perdida deixa o aceite incerto; recusa do banco apaga", async () => {
+    let durante: unknown = null;
+    falso.rpc.mockImplementation(async () => {
+      durante = marca();
+      return { data: null, error: { message: "rede" } };
+    });
+    expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint: null });
+    expect(durante).toEqual({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false });
+    expect(await aceitePendente()).toEqual({ academiaId: "a", conviteId: "c1", incerto: true });
+
+    falso.rpc.mockResolvedValue({ data: null, error: { hint: "academia_suspensa" } });
+    expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint: "academia_suspensa" });
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+  });
+
+  it("aceito e a renovação falha: depois de recarregar, falta renovar; a renovação da academia encerra", async () => {
+    vi.useFakeTimers();
+    try {
+      falso.rpc.mockResolvedValue({ data: null, error: null });
+      falso.vinculos.mockReturnValue([{ academia_id: "a", papel: "professor", academias: null }]);
+      const aceitando = aceitarConvite("c1", "a");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await aceitando).toEqual({ sucesso: true, sessaoRenovada: false });
+      expect(await aceitePendente()).toEqual({ academiaId: "a", conviteId: "c1", incerto: false });
+
+      falso.vinculos.mockReturnValue([...vinculoA, { academia_id: "b", papel: "admin", academias: { id: "b" } }]);
+      expect(await renovarSessao("b")).toBe(true);
+      expect(marca()).toMatchObject({ academiaId: "a", renovar: true });
+      expect(await renovarSessao("a")).toBe(true);
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a renovação de todos os vínculos (depois da senha) também encerra o aceite que esperava renovar", async () => {
+    localStorage.setItem(CHAVE, JSON.stringify({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true }));
+    expect(await renovarSessao()).toBe(true);
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+  });
+
+  it("renovação não encerra um aceite ainda sem resposta", async () => {
+    localStorage.setItem(CHAVE, JSON.stringify({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }));
+    expect(await renovarSessao("a")).toBe(true);
+    expect(marca()).toMatchObject({ renovar: false });
+  });
+
+  it("marca de outra sessão (entrou de novo): esquecida", async () => {
+    localStorage.setItem(CHAVE, JSON.stringify({ sessaoId: "s0", conviteId: "c1", academiaId: "a", renovar: false }));
+    expect(await aceitePendente()).toBeNull();
+    expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 });

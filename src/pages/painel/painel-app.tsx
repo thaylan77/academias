@@ -18,7 +18,14 @@ import {
   sairDoPainel,
   usuarioDaSessao,
 } from "../../lib/painel";
-import { avisoDoLinkNovo, enviarLinkNovo, listarMeusConvites, renovarSessao, senhaSemResposta } from "../../lib/convites";
+import {
+  aceitePendente,
+  avisoDoLinkNovo,
+  enviarLinkNovo,
+  listarMeusConvites,
+  renovarSessao,
+  senhaSemResposta,
+} from "../../lib/convites";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -127,15 +134,25 @@ export const PainelApp: React.FC = () => {
   const estavaEmConvites = useRef(emConvites);
 
   // `alvo`: academia a abrir quando a carga terminar (a do convite recém-aceito).
-  // Antes das academias, a senha desta sessão que ficou sem resposta (marca no
-  // navegador, que sobrevive à recarga): incerta, o painel não abre e só
-  // oferece o link novo; gravada, renova antes de ler.
+  // Antes das academias, a senha e o aceite desta sessão que ficaram pendentes
+  // (marcas no navegador, que sobrevivem à recarga): senha incerta, o painel
+  // não abre e só oferece o link novo; gravada, renova antes de ler; aceite
+  // sem resposta, repete o aceite; aceito, renova antes de ler.
   const carregar = useCallback((alvo?: string) => {
     const minha = ++geracao.current;
     return senhaSemResposta()
       .then(async (senha): Promise<Estado | null> => {
         if (senha === "incerta") return { fase: "sessao_pendente", incerto: true };
         if (senha === "gravada" && !(await renovarSessao().catch(() => false))) return { fase: "sessao_pendente" };
+        // Aceite pendente da sessão: sem resposta, repetir o aceite decide
+        // (Tentar de novo); aceito, renova antes de ler.
+        const aceite = await aceitePendente();
+        if (aceite?.incerto) {
+          return { fase: "sessao_pendente", academiaId: aceite.academiaId, conviteId: aceite.conviteId, incerto: true };
+        }
+        if (aceite && !(await renovarSessao(aceite.academiaId).catch(() => false))) {
+          return { fase: "sessao_pendente", academiaId: aceite.academiaId };
+        }
         return null;
       })
       .then(async (pendente): Promise<Estado> => {

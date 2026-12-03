@@ -3,7 +3,9 @@ import {
   MeuConvite,
   Resultado,
   aceitarConvite,
+  aceitePendente,
   avisoDoLinkNovo,
+  confirmarAceite,
   definirSenha,
   enviarLinkNovo,
   listarMeusConvites,
@@ -75,7 +77,7 @@ export async function retomarAceite(conviteId: string, academiaId: string): Prom
   if (res.hint === "convite_invalido" || res.hint === "ja_membro") {
     const aceito = await meuConviteAceito(conviteId).catch(() => null);
     if (aceito === null) return null;
-    if (aceito) return { sucesso: true, sessaoRenovada: await renovarSessao(academiaId).catch(() => false) };
+    if (aceito) return confirmarAceite(conviteId, academiaId);
   }
   return res;
 }
@@ -163,11 +165,18 @@ export const ConvitesTela: React.FC<{
       const novo: Estado = conta.sessao
         ? { fase: "pronto", definirSenha: conta.definirSenha, convites: await listarMeusConvites() }
         : { fase: "sem_sessao" };
-      const senha = conta.sessao && !herdadaCorrendo.current ? await senhaSemResposta() : null;
+      const conferir = conta.sessao && !herdadaCorrendo.current;
+      const senha = conferir ? await senhaSemResposta() : null;
+      // Aceite pendente desta sessão (antes de recarregar, ou em outra aba).
+      const aceite = conferir ? await aceitePendente() : null;
       if (minha !== geracao.current) return;
       setEstado(novo);
       if (senha === "incerta") setPendente({ tipo: "senha_incerta" });
       else if (senha === "gravada") setPendente((p) => p ?? { tipo: "senha" });
+      else if (aceite) {
+        const { academiaId, conviteId } = aceite;
+        setPendente((p) => p ?? (aceite.incerto ? { tipo: "incerto", academiaId, conviteId } : { tipo: "aceite", academiaId }));
+      }
     } catch {
       if (minha !== geracao.current) return;
       // Só mantém a tela que já estava carregada; ainda carregando (a recarga

@@ -156,6 +156,9 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
         // Sem academia (renovação da senha): todos os vínculos valem, e a
         // senha gravada não tem mais nada pendente.
         if (!academiaId && lerMarca()?.renovar) esquecerMarca();
+        // O aceite que esperava a renovação: o vínculo dele já vale.
+        const aceite = lerAceite();
+        if (aceite?.renovar && (!academiaId || aceite.academiaId === academiaId)) esquecerAceite();
         return true;
       }
     } catch {
@@ -302,6 +305,83 @@ export async function senhaGravada(): Promise<boolean> {
   return gravada;
 }
 
+// Recusas da concluir-senha antes da gravação ou com a transação desfeita.
+const RECUSAS_DA_SENHA = [
+  "dados_invalidos",
+  "senha_repetida",
+  "senha_nao_verificavel",
+  "mfa_necessario",
+  "limite_tentativas",
+  "sem_sessao",
+  "convite_exige_link",
+  "convite_invalido",
+  "metodo_invalido",
+];
+
+// Aceite pendente da sessão, guardado no navegador para sobreviver à recarga:
+// "enviado" (sem resposta definitiva; repetir o aceite decide) ou "renovar"
+// (aceito, mas o token ainda é de antes do marco do vínculo). Sai com a
+// recusa definitiva ou quando a renovação confirma o vínculo da academia.
+const CHAVE_ACEITE = "honorteam:aceite-pendente";
+type MarcaAceite = { sessaoId: string; conviteId: string; academiaId: string; renovar: boolean };
+
+function lerAceite(): MarcaAceite | null {
+  try {
+    const v = localStorage.getItem(CHAVE_ACEITE);
+    if (!v) return null;
+    const m = JSON.parse(v);
+    if (typeof m?.sessaoId !== "string" || typeof m.conviteId !== "string" || typeof m.academiaId !== "string") {
+      return null;
+    }
+    return { sessaoId: m.sessaoId, conviteId: m.conviteId, academiaId: m.academiaId, renovar: m.renovar === true };
+  } catch {
+    return null;
+  }
+}
+
+function marcarAceite(m: MarcaAceite) {
+  try {
+    localStorage.setItem(CHAVE_ACEITE, JSON.stringify(m));
+  } catch {
+    /* sem armazenamento: vale só a tela aberta */
+  }
+}
+
+function esquecerAceite() {
+  try {
+    localStorage.removeItem(CHAVE_ACEITE);
+  } catch {
+    /* nada guardado */
+  }
+}
+
+/**
+ * Um aceite desta sessão ficou pendente (outra montagem, ou antes de
+ * recarregar)? `incerto`: sem resposta definitiva, repetir o aceite decide
+ * (retomarAceite); senão, aceito e só falta renovar. Marca de outra sessão é
+ * esquecida: o token de uma sessão nova já é de depois do marco.
+ */
+export async function aceitePendente(): Promise<{ academiaId: string; conviteId: string; incerto: boolean } | null> {
+  const m = lerAceite();
+  if (!m) return null;
+  const sessaoId = await idDaSessao().catch(() => undefined);
+  if (sessaoId !== undefined && sessaoId !== m.sessaoId) {
+    esquecerAceite();
+    return null;
+  }
+  return { academiaId: m.academiaId, conviteId: m.conviteId, incerto: !m.renovar };
+}
+
+/**
+ * O aceite deste convite está gravado (resposta ou meu_convite_aceito): a
+ * marca passa a "renovar" e a sessão é renovada até o vínculo valer.
+ */
+export async function confirmarAceite(conviteId: string, academiaId: string): Promise<Resultado> {
+  const sessaoId = await idDaSessao().catch(() => null);
+  if (sessaoId) marcarAceite({ sessaoId, conviteId, academiaId, renovar: true });
+  return { sucesso: true, sessaoRenovada: await renovarSessao(academiaId).catch(() => false) };
+}
+
 export async function definirSenha(senha: string): Promise<Resultado> {
   if (!supabase) return falha(null);
   // Marca antes do envio: se a resposta se perder (ou a página recarregar
@@ -312,9 +392,14 @@ export async function definirSenha(senha: string): Promise<Resultado> {
     const { error } = await supabase.functions.invoke("concluir-senha", { body: { senha } });
     if (error) {
       const hint = await hintDaFuncao(error);
-      // Recusa com código: resposta definitiva, nada ficou a caminho.
-      if (hint) esquecerMarca();
-      return falha(hint);
+      // Só uma recusa que garante que nada foi gravado encerra a tentativa.
+      // erro_interno (a função pode ter perdido a resposta do banco depois
+      // da gravação) e código desconhecido contam como resposta perdida.
+      if (hint && RECUSAS_DA_SENHA.includes(hint)) {
+        esquecerMarca();
+        return falha(hint);
+      }
+      return falha(null);
     }
   } catch {
     return falha(null);
@@ -356,14 +441,24 @@ export async function enviarLinkNovo(): Promise<{ sucesso: true; email: string }
 
 export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {
   if (!supabase) return falha(null);
+  // Marca antes do envio: se a resposta se perder (ou a página recarregar),
+  // a próxima carga repete o aceite antes de abrir o painel.
+  const sessaoId = await idDaSessao().catch(() => null);
+  if (sessaoId) marcarAceite({ sessaoId, conviteId, academiaId, renovar: false });
   try {
     const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId });
-    if (error) return falha(hintDoPostgrest(error));
+    if (error) {
+      const hint = hintDoPostgrest(error);
+      // Recusa do banco: a transação foi desfeita (o aceite feito antes, com
+      // a resposta perdida, quem decide é retomarAceite).
+      if (hint && lerAceite()?.conviteId === conviteId && !lerAceite()?.renovar) esquecerAceite();
+      return falha(hint);
+    }
   } catch {
     return falha(null);
   }
   // O convite já foi consumido: uma falha na renovação não o desfaz.
-  return { sucesso: true, sessaoRenovada: await renovarSessao(academiaId) };
+  return confirmarAceite(conviteId, academiaId);
 }
 
 export async function recusarConvite(conviteId: string): Promise<Resultado> {
