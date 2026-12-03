@@ -428,6 +428,7 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
 describe("Painel da equipe: convites", () => {
   const CONVITE: convites.MeuConvite = {
     convite_id: "c1", academia_id: "a", academia_nome: "Academia Alpha", papel: "professor", expira_em: "2026-12-09T15:00:00Z",
+    academia_ativa: true,
   };
 
   beforeEach(() => {

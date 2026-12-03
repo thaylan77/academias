@@ -16,6 +16,8 @@ export interface MeuConvite {
   academia_nome: string;
   papel: PapelEquipe;
   expira_em: string;
+  /** Assinatura da academia em dia: suspensa, o banco recusa o aceite e a recusa. */
+  academia_ativa: boolean;
 }
 
 export type SituacaoDaConta =
@@ -55,6 +57,7 @@ export async function listarMeusConvites(): Promise<MeuConvite[]> {
     academia_nome: c.academia_nome,
     papel: c.papel as PapelEquipe,
     expira_em: c.expira_em,
+    academia_ativa: c.academia_ativa === true,
   }));
 }
 
@@ -104,16 +107,48 @@ function hintDoPostgrest(error: { hint?: unknown } | null): string | null {
   return typeof error?.hint === "string" && error.hint ? error.hint : null;
 }
 
+const PAPEIS_DA_EQUIPE = ["dono", "admin", "professor", "recepcao"];
+const TENTATIVAS_DE_RENOVAR = 4;
+const ESPERA_ENTRE_TENTATIVAS_MS = 1000;
+
+const esperar = (ms: number) => new Promise<void>((resolver) => setTimeout(resolver, ms));
+
 /**
- * Renova o token: a prova de senha e o aceite movem o marco do vínculo
- * (vale_a_partir), e só token emitido depois dele vale. Tenta duas vezes.
+ * Todo vínculo ativo de equipe deste login já vale para o token atual? O
+ * vínculo o login sempre lê (a própria linha), mas a academia só pelo
+ * tem_papel, que exige token emitido depois do marco vale_a_partir. Com
+ * `academiaId`, esse vínculo também precisa aparecer (o aceite acabou de gravá-lo).
  */
-async function renovarSessao(): Promise<boolean> {
+async function vinculosValendo(academiaId?: string): Promise<boolean> {
   if (!supabase) return false;
-  for (let tentativa = 0; tentativa < 2; tentativa++) {
+  const { data: sessao } = await supabase.auth.getSession();
+  const usuarioId = sessao?.session?.user.id;
+  if (!usuarioId) return false;
+  const { data, error } = await supabase
+    .from("membros_academia")
+    .select("academia_id, papel, academias(id)")
+    .eq("user_id", usuarioId)
+    .eq("ativo", true);
+  if (error || !data) return false;
+  const daEquipe = data.filter((v) => PAPEIS_DA_EQUIPE.includes(v.papel));
+  if (academiaId && !daEquipe.some((v) => v.academia_id === academiaId)) return false;
+  return daEquipe.every((v) => v.academias);
+}
+
+/**
+ * Renova o token até os vínculos valerem. A prova de senha e o aceite movem o
+ * marco do vínculo (vale_a_partir) para o segundo inteiro seguinte, e um
+ * token emitido ainda no mesmo segundo não serve: o refresh sem erro não
+ * basta, a confirmação vem do banco. Até 4 tentativas, com 1 segundo entre
+ * elas. A tela pode chamar de novo sem repetir a senha nem o aceite.
+ */
+export async function renovarSessao(academiaId?: string): Promise<boolean> {
+  if (!supabase) return false;
+  for (let tentativa = 0; tentativa < TENTATIVAS_DE_RENOVAR; tentativa++) {
+    if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
       const { error } = await supabase.auth.refreshSession();
-      if (!error) return true;
+      if (!error && (await vinculosValendo(academiaId))) return true;
     } catch {
       /* tenta de novo */
     }
@@ -133,7 +168,7 @@ export async function definirSenha(senha: string): Promise<Resultado> {
   return { sucesso: true, sessaoRenovada: await renovarSessao() };
 }
 
-export async function aceitarConvite(conviteId: string): Promise<Resultado> {
+export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {
   if (!supabase) return falha(null);
   try {
     const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId });
@@ -141,7 +176,8 @@ export async function aceitarConvite(conviteId: string): Promise<Resultado> {
   } catch {
     return falha(null);
   }
-  return { sucesso: true, sessaoRenovada: await renovarSessao() };
+  // O convite já foi consumido: uma falha na renovação não o desfaz.
+  return { sucesso: true, sessaoRenovada: await renovarSessao(academiaId) };
 }
 
 export async function recusarConvite(conviteId: string): Promise<Resultado> {

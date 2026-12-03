@@ -6,6 +6,7 @@ import {
   definirSenha,
   listarMeusConvites,
   recusarConvite,
+  renovarSessao,
   situacaoDaConta,
   validarSenha,
 } from "../../lib/convites";
@@ -27,8 +28,9 @@ type Aviso = { linha: string; tipo: "ok" | "erro"; texto: string };
 
 const DIA_E_MES = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long" });
 
-const MSG_SESSAO_NAO_RENOVADA =
-  "Convite aceito, mas não foi possível atualizar a sua sessão. Saia e entre de novo com o seu e-mail e a sua senha.";
+// Senha salva ou convite aceito, mas o token novo ainda não vale para o vínculo
+// (vale_a_partir). A tela oferece renovar de novo, sem repetir a senha nem o aceite.
+type Pendente = { tipo: "senha" } | { tipo: "aceite"; academiaId: string; nome: string };
 
 const acaoTexto =
   "text-sm text-zinc-400 hover:text-white underline-offset-4 hover:underline disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded-sm";
@@ -46,6 +48,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
   const [aviso, setAviso] = useState<Aviso | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [recusando, setRecusando] = useState<string | null>(null);
+  const [pendente, setPendente] = useState<Pendente | null>(null);
   const geracao = useRef(0);
   // Trava síncrona: dois cliques antes do próximo render não disparam duas ações.
   const emAndamento = useRef(false);
@@ -146,13 +149,13 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
 
   const aceitar = (c: MeuConvite) =>
     executar(async () => {
-      const res = await aceitarConvite(c.convite_id);
+      const res = await aceitarConvite(c.convite_id, c.academia_id);
       if (res.sucesso) {
         if (res.sessaoRenovada) {
           aoAceitar(c.academia_id);
         } else {
           await carregar(true);
-          setAviso({ linha: "geral", tipo: "erro", texto: MSG_SESSAO_NAO_RENOVADA });
+          setPendente({ tipo: "aceite", academiaId: c.academia_id, nome: c.academia_nome });
         }
         return;
       }
@@ -194,6 +197,10 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
         // Descarta qualquer carga em andamento, que ainda veria a marca antiga.
         geracao.current++;
         setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: false } : e));
+        if (!res.sessaoRenovada) {
+          setPendente({ tipo: "senha" });
+          return;
+        }
         setAviso({
           linha: "geral",
           tipo: "ok",
@@ -204,6 +211,45 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
       if (tratarSemSessao(res)) return;
       setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
     });
+
+  // Renova de novo, sem repetir a senha nem o aceite.
+  const retomar = (p: Pendente) =>
+    executar(async () => {
+      const ok = await renovarSessao(p.tipo === "aceite" ? p.academiaId : undefined);
+      if (!ok) {
+        setAviso({ linha: "pendente", tipo: "erro", texto: "Ainda não foi possível atualizar a sessão." });
+        return;
+      }
+      setPendente(null);
+      if (p.tipo === "aceite") {
+        aoAceitar(p.academiaId);
+        return;
+      }
+      setAviso({
+        linha: "geral",
+        tipo: "ok",
+        texto: convites.length ? "Senha salva. Agora é só aceitar o convite." : "Senha salva.",
+      });
+    });
+
+  const bloqueioPendente = pendente && (
+    <div role="alert" className="mb-8 border-l-2 border-red-500 pl-4">
+      <p className="text-sm text-zinc-200">
+        {pendente.tipo === "aceite"
+          ? `Convite de ${pendente.nome} aceito, mas a sua sessão ainda não foi atualizada para abrir a academia.`
+          : "Senha salva, mas a sua sessão ainda não foi atualizada. Atualize antes de aceitar o convite."}
+      </p>
+      <Button size="sm" variant="outline" className="mt-3" disabled={ocupado} onClick={() => retomar(pendente)}>
+        Atualizar a sessão
+      </Button>
+      <p className="mt-2 text-xs text-zinc-500">
+        {pendente.tipo === "aceite"
+          ? "Se não der certo, saia e entre de novo com o seu e-mail e a sua senha."
+          : "Se não der certo, recarregue a página."}
+      </p>
+      {avisoDa("pendente")}
+    </div>
+  );
 
   const listaDeConvites =
     convites.length === 0 ? (
@@ -218,7 +264,12 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
             <p className="mt-2 text-sm text-zinc-400">
               O convite vale até {DIA_E_MES.format(new Date(c.expira_em))}.
             </p>
-            {recusando === c.convite_id ? (
+            {!c.academia_ativa ? (
+              // O banco recusa aceite e recusa com academia_suspensa.
+              <p className="mt-4 text-sm text-zinc-300">
+                A assinatura de {c.academia_nome} está suspensa. O convite só pode ser respondido quando ela voltar.
+              </p>
+            ) : recusando === c.convite_id ? (
               <p className="mt-4 flex flex-wrap items-baseline gap-4 text-sm text-zinc-300">
                 Recusar o convite de {c.academia_nome}?
                 <button type="button" autoFocus className={`${acaoTexto} text-red-400 hover:text-red-300`}
@@ -232,7 +283,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
               </p>
             ) : (
               <div className="mt-4 flex flex-wrap items-center gap-5">
-                <Button disabled={ocupado || falta} aria-label={`Aceitar o convite de ${c.academia_nome}`}
+                <Button disabled={ocupado || falta || pendente !== null} aria-label={`Aceitar o convite de ${c.academia_nome}`}
                   onClick={() => aceitar(c)}>
                   Aceitar convite
                 </Button>
@@ -243,7 +294,10 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
                 </button>
               </div>
             )}
-            {falta && <p className="mt-2 text-xs text-zinc-500">Crie sua senha primeiro.</p>}
+            {c.academia_ativa && falta && <p className="mt-2 text-xs text-zinc-500">Crie sua senha primeiro.</p>}
+            {c.academia_ativa && pendente?.tipo === "senha" && (
+              <p className="mt-2 text-xs text-zinc-500">Atualize a sessão primeiro.</p>
+            )}
             {avisoDa(c.convite_id)}
           </li>
         ))}
@@ -253,6 +307,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
   return (
     <Coluna>
       <h1 className="mb-8 text-sm font-semibold text-zinc-400">Seus convites</h1>
+      {bloqueioPendente}
       {avisoDa("geral")}
       {falta ? (
         <ol className="mt-4 space-y-10">

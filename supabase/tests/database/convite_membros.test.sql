@@ -4,7 +4,7 @@
 -- Academias A e B (ativas) e S (suspensa).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(151);
+select plan(153);
 
 -- ---------------------------------------------------------------------
 -- Auxiliares
@@ -620,6 +620,7 @@ select is(public.__hint_de($$select * from public.equipe_da_academia('e7c00000-0
 select public.__como('e7c00000-0000-4000-8000-0000000000d1');
 select is((select string_agg(academia_nome || ':' || papel, ',') from public.meus_convites()),
   'Convite A:dono', 'meus_convites: o convite do e-mail confirmado');
+select is((select academia_ativa from public.meus_convites()), true, 'meus_convites: academia em dia vem com academia_ativa');
 select is((select count(*) from public.convites_equipe), 0::bigint, 'o convidado não lê a tabela');
 select public.__como('e7c00000-0000-4000-8000-0000000000d2');
 select is((select count(*) from public.meus_convites()), 0::bigint, 'meus_convites: e-mail não confirmado vê lista vazia');
@@ -873,6 +874,8 @@ select is(public.__hint_de(format('select public.aceitar_convite(%L)', (public._
   'convite_invalido', 'recusado não pode mais ser aceito');
 
 select public.__como('e7c00000-0000-4000-8000-0000000000d5');
+select is((select academia_ativa from public.meus_convites() where convite_id = 'e7c00000-0000-4000-8000-0000000002c1'), false,
+  'meus_convites: convite de academia suspensa aparece com academia_ativa false');
 select is(public.__hint_de($$select public.aceitar_convite('e7c00000-0000-4000-8000-0000000002c1')$$)
           || '/' || public.__hint_de($$select public.recusar_convite('e7c00000-0000-4000-8000-0000000002c1')$$),
   'academia_suspensa/academia_suspensa', 'C6: academia suspensa não aceita nem recusa');
