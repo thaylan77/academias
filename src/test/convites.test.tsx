@@ -1,0 +1,508 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { ConvitesTela } from "../pages/painel/convites";
+import * as lib from "../lib/convites";
+
+const CONVITE: lib.MeuConvite = {
+  convite_id: "c1",
+  academia_id: "acad-leao",
+  academia_nome: "Academia Leão",
+  papel: "professor",
+  expira_em: "2026-12-09T15:00:00Z",
+  academia_ativa: true,
+};
+
+function montar() {
+  const aoAceitar = vi.fn();
+  const aoIrParaPainel = vi.fn();
+  render(<ConvitesTela aoAceitar={aoAceitar} aoIrParaPainel={aoIrParaPainel} />);
+  return { aoAceitar, aoIrParaPainel };
+}
+
+describe("Painel: /painel/convites", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([CONVITE]);
+  });
+
+  it("sem sessão, pede o link do e-mail e não oferece login com senha", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: false });
+    montar();
+
+    expect(await screen.findByText(/abra o link que chegou no seu e-mail/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(lib.listarMeusConvites).not.toHaveBeenCalled();
+  });
+
+  it("mostra o convite como frase, com a validade, e aceita", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    const aceitar = vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    const { aoAceitar } = montar();
+
+    expect(await screen.findByText("Academia Leão quer você na equipe como professor.")).toBeInTheDocument();
+    expect(screen.getByText("O convite vale até 9 de dezembro.")).toBeInTheDocument();
+    expect(screen.queryByText("Crie sua senha")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Aceitar o convite/ }));
+    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
+    expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao");
+  });
+
+  it("conta marcada para definir senha: etapa 1 antes, aceite só depois da senha salva", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    montar();
+
+    expect(await screen.findByRole("heading", { name: "Crie sua senha" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Aceite o convite" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+
+    // Validação local antes de chamar a função.
+    fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("As duas senhas não são iguais.");
+    expect(definir).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Senha salva."));
+    expect(definir).toHaveBeenCalledWith("senha-forte-1");
+    expect(screen.queryByRole("heading", { name: "Crie sua senha" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeEnabled();
+  });
+
+  it("recusa da senha pelo servidor aparece pelo hint", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({
+      sucesso: false,
+      hint: "limite_tentativas",
+      mensagem: "Muitas tentativas. Espere 15 minutos e tente de novo.",
+    });
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Muitas tentativas"));
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+  });
+
+  it("aceite recusado por senha_pendente traz de volta a etapa da senha", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
+      sucesso: false,
+      hint: "senha_pendente",
+      mensagem: "Crie sua senha antes de aceitar.",
+    });
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByRole("heading", { name: "Crie sua senha" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Crie sua senha antes de aceitar.");
+    expect(aoAceitar).not.toHaveBeenCalled();
+  });
+
+  it("aceite numa sessão aberta sem o link mostra convite_exige_link", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
+      sucesso: false,
+      hint: "convite_exige_link",
+      mensagem: "Para aceitar, entre pelo link que chegou no seu e-mail. O login com senha não serve aqui.",
+    });
+    montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("entre pelo link que chegou no seu e-mail");
+  });
+
+  it("recusar pede confirmação e recarrega a lista", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    const recusar = vi.spyOn(lib, "recusarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Recusar o convite/ }));
+    expect(screen.getByText(/Recusar o convite de Academia Leão\?/)).toBeInTheDocument();
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    const lista = screen.getByRole("list", { name: "Convites pendentes" });
+    fireEvent.click(within(lista).getByRole("button", { name: /^Confirmar a recusa/ }));
+
+    await waitFor(() => expect(screen.getByText("Nenhum convite pendente para o seu e-mail.")).toBeInTheDocument());
+    expect(recusar).toHaveBeenCalledWith("c1");
+    expect(screen.getByRole("status")).toHaveTextContent("Convite de Academia Leão recusado.");
+  });
+
+  it("sem convites, oferece o painel", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    const { aoIrParaPainel } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Ir para o painel" }));
+    expect(aoIrParaPainel).toHaveBeenCalled();
+  });
+
+  it("convite que não vale mais sai da lista e o aviso fica no topo", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
+      sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais. Peça um novo à academia.",
+    });
+    montar();
+
+    const aceitar = await screen.findByRole("button", { name: /^Aceitar o convite/ });
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    fireEvent.click(aceitar);
+
+    await waitFor(() => expect(screen.getByText("Nenhum convite pendente para o seu e-mail.")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent("Este convite não vale mais.");
+  });
+
+  it("aceite sem a sessão renovada não abre o painel e renova de novo sem repetir o aceite", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    const aceitar = vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: false });
+    const renovar = vi.spyOn(lib, "renovarSessao").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const { aoAceitar } = montar();
+
+    const botao = await screen.findByRole("button", { name: /^Aceitar o convite/ });
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    fireEvent.click(botao);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Convite de Academia Leão aceito, mas a sua sessão");
+    expect(aoAceitar).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar a sessão" }));
+    expect(await screen.findByText("Ainda não foi possível atualizar a sessão.")).toBeInTheDocument();
+    expect(aoAceitar).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar a sessão" }));
+    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
+    expect(renovar).toHaveBeenCalledWith("acad-leao");
+    expect(aceitar).toHaveBeenCalledTimes(1);
+  });
+
+  it("senha salva sem a sessão renovada mantém o aceite bloqueado até renovar", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: true, sessaoRenovada: false });
+    const renovar = vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Senha salva, mas a sua sessão ainda não foi atualizada");
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ir para o painel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar a sessão" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Ir para o painel" })).toBeEnabled();
+    expect(renovar).toHaveBeenCalledWith(undefined);
+    expect(definir).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Senha salva. Agora é só aceitar o convite.");
+  });
+
+  it("convite de academia suspensa aparece sem aceitar nem recusar", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([{ ...CONVITE, academia_ativa: false }]);
+    montar();
+
+    expect(await screen.findByText(/A assinatura de Academia Leão está suspensa/)).toBeInTheDocument();
+    const lista = screen.getByRole("list", { name: "Convites pendentes" });
+    expect(within(lista).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("sessão recusada pelo servidor leva à tela sem sessão", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: false, hint: "sem_sessao", mensagem: "Sua sessão terminou." });
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    expect(await screen.findByText(/abra o link que chegou no seu e-mail/)).toBeInTheDocument();
+  });
+
+  it("aceite com a resposta perdida: repete; já respondido e aceito por este login, pede para atualizar a sessão", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    const aceitar = vi.spyOn(lib, "aceitarConvite")
+      .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
+      .mockResolvedValueOnce({ sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais." });
+    const aceito = vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(true);
+    vi.spyOn(lib, "renovarSessao").mockResolvedValue(false);
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText(/Convite de Academia Leão aceito, mas a sua sessão/)).toBeInTheDocument();
+    expect(aceitar).toHaveBeenCalledTimes(2);
+    expect(aceito).toHaveBeenCalledWith("c1");
+    expect(aoAceitar).not.toHaveBeenCalled();
+  });
+
+  it("aceite com a resposta perdida e a repetição aceita: abre a academia sem consultar o convite", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite")
+      .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
+      .mockResolvedValueOnce({ sucesso: true, sessaoRenovada: true });
+    const aceito = vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(false);
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
+    expect(aceito).not.toHaveBeenCalled();
+  });
+
+  it("vínculo reativado pela equipe: a repetição recusa com ja_membro, mas o convite não foi aceito por este login; não abre", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite")
+      .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
+      .mockResolvedValueOnce({ sucesso: false, hint: "ja_membro", mensagem: "Você já faz parte da equipe desta academia." });
+    vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(false);
+    const renovar = vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText("Você já faz parte da equipe desta academia.")).toBeInTheDocument();
+    expect(screen.queryByText(/aceito, mas a sua sessão/)).not.toBeInTheDocument();
+    expect(aoAceitar).not.toHaveBeenCalled();
+    expect(renovar).not.toHaveBeenCalled();
+  });
+
+  it("repetição recusada e o convite não aceito por este login: mostra a recusa", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite")
+      .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
+      .mockResolvedValueOnce({ sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais." });
+    vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(false);
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText("Este convite não vale mais.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Atualizar a sessão" })).not.toBeInTheDocument();
+    expect(aoAceitar).not.toHaveBeenCalled();
+  });
+
+  it("aceite incerto (repetição também perdida): só uma resposta definitiva resolve; nenhuma leitura sozinha libera o aceite", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir." };
+    const aceitar = vi.spyOn(lib, "aceitarConvite")
+      .mockResolvedValueOnce(perdida)
+      .mockResolvedValueOnce(perdida)
+      .mockResolvedValueOnce(perdida)
+      .mockResolvedValueOnce({ sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais." });
+    const aceito = vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(true);
+    const confirmar = vi.spyOn(lib, "confirmarAceite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText(/A conexão caiu durante o aceite do convite de Academia Leão/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
+    expect(aceito).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("A conexão ainda não voltou. Tente de novo em instantes.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
+    expect(aceitar).toHaveBeenCalledTimes(4);
+    expect(aceito).toHaveBeenCalledWith("c1");
+    expect(confirmar).toHaveBeenCalledWith("c1", "acad-leao");
+  });
+
+  const salvar = async (senha = "senha-forte-1") => {
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: senha } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: senha } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+  };
+  const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir." };
+  const LINK_NOVO = { sucesso: true as const, email: "ana@a.test" };
+
+  it("senha com a resposta perdida e a prova desta sessão: dá por salva, sem repetir", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
+    vi.spyOn(lib, "senhaGravada").mockResolvedValue(true);
+    vi.spyOn(lib, "renovarSessao").mockResolvedValue(false);
+    montar();
+
+    await salvar();
+    expect(await screen.findByText(/Senha salva, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
+    expect(definir).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+  });
+
+  it("senha com a resposta perdida e sem a prova: não repete nem aceita outra senha; manda um link novo e sai de todos os aparelhos", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
+    vi.spyOn(lib, "senhaGravada").mockResolvedValue(false);
+    const link = vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue(LINK_NOVO);
+    const aoSairDeTodos = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
+
+    await salvar();
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.getByText(/Peça um link novo/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
+    expect(definir).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Receber um link novo" }));
+    await waitFor(() => expect(aoSairDeTodos).toHaveBeenCalledTimes(1));
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(aoSairDeTodos).toHaveBeenCalledWith(expect.stringContaining("ana@a.test"));
+  });
+
+  it("link novo que não sai: mostra o erro e não sai (a sessão segue travada)", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
+    vi.spyOn(lib, "senhaGravada").mockResolvedValue(false);
+    vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "Muitos pedidos seguidos. Espere um minuto e peça o link de novo." });
+    const aoSairDeTodos = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
+
+    await salvar();
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    expect(await screen.findByText(/Muitos pedidos seguidos/)).toBeInTheDocument();
+    expect(aoSairDeTodos).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+  });
+
+  it("senha com a resposta perdida e a prova sem resposta (sem conexão): também só o link novo", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
+    vi.spyOn(lib, "senhaGravada").mockRejectedValue(new Error("rede"));
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+
+    await salvar();
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Receber um link novo" })).toBeInTheDocument();
+  });
+
+  it("senha_repetida sem resposta perdida antes é a recusa de sempre, sem consultar a prova", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: false, hint: "senha_repetida", mensagem: "Essa já é a sua senha atual. Escolha outra." });
+    const prova = vi.spyOn(lib, "senhaGravada").mockResolvedValue(true);
+    montar();
+
+    await salvar();
+    expect(await screen.findByText("Essa já é a sua senha atual. Escolha outra.")).toBeInTheDocument();
+    expect(prova).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Senha")).toBeInTheDocument();
+  });
+
+  it("senha incerta herdada de outra montagem: sem formulário, só o link novo", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    const definir = vi.spyOn(lib, "definirSenha");
+    vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue(LINK_NOVO);
+    const aoSairDeTodos = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos}
+      gravacaoAnterior={Promise.resolve({ incerto: true })} />);
+
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Receber um link novo" })).toBeEnabled());
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Receber um link novo" }));
+    await waitFor(() => expect(aoSairDeTodos).toHaveBeenCalledTimes(1));
+    expect(definir).not.toHaveBeenCalled();
+  });
+
+  it("página recarregada com a senha desta sessão sem resposta: trava de novo, sem formulário", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    const pendente = vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Receber um link novo" })).toBeInTheDocument();
+    expect(pendente).toHaveBeenCalled();
+  });
+
+  it("página recarregada e a senha sem resposta foi gravada: pede só para atualizar a sessão", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("gravada");
+    const renovar = vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
+    montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Atualizar a sessão" }));
+    expect(await screen.findByText("Senha salva. Agora é só aceitar o convite.")).toBeInTheDocument();
+    expect(renovar).toHaveBeenCalledWith(undefined);
+  });
+
+  it("carga junto com uma gravação herdada ainda a caminho não confere a senha antes de ela terminar", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    const pendente = vi.spyOn(lib, "senhaSemResposta").mockResolvedValue(null);
+    let terminar!: (v: null) => void;
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()}
+      gravacaoAnterior={new Promise((r) => (terminar = r))} />);
+
+    await screen.findByLabelText("Senha");
+    expect(pendente).not.toHaveBeenCalled();
+    terminar(null);
+    await waitFor(() => expect(pendente).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/A conexão caiu ao salvar a senha/)).not.toBeInTheDocument();
+  });
+
+  it("primeira carga com erro e a nova tentativa: confere a senha sem resposta antes de liberar o formulário", async () => {
+    vi.spyOn(lib, "situacaoDaConta")
+      .mockRejectedValueOnce(new Error("rede"))
+      .mockResolvedValue({ sessao: true, definirSenha: true });
+    const pendente = vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(pendente).toHaveBeenCalledTimes(1);
+  });
+
+  it("recarga herdada que falha antes de a tela carregar: mostra o erro e o Tentar de novo, que confere a senha", async () => {
+    let primeira!: (v: { sessao: true; definirSenha: boolean }) => void;
+    vi.spyOn(lib, "situacaoDaConta")
+      .mockImplementationOnce(() => new Promise((r) => (primeira = r)))
+      .mockRejectedValueOnce(new Error("rede"))
+      .mockResolvedValue({ sessao: true, definirSenha: true });
+    const pendente = vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()}
+      gravacaoAnterior={Promise.resolve(null)} />);
+
+    expect(await screen.findByText(/Não foi possível carregar os seus convites/)).toBeInTheDocument();
+    primeira({ sessao: true, definirSenha: true });
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(pendente).toHaveBeenCalled();
+  });
+
+  it("recarregada com um aceite sem resposta: trava e oferece repetir o aceite", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitePendente").mockResolvedValue({ academiaId: "acad-leao", conviteId: "c1", incerto: true });
+    const aceitar = vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    const { aoAceitar } = montar();
+
+    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
+    expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao");
+  });
+
+  it("recarregada com um aceite que falta renovar: pede para atualizar a sessão", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitePendente").mockResolvedValue({ academiaId: "acad-leao", conviteId: "c1", incerto: false });
+    const renovar = vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Atualizar a sessão" }));
+    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
+    expect(renovar).toHaveBeenCalledWith("acad-leao");
+  });
+});

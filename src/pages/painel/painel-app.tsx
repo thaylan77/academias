@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AcademiaDoMembro,
+  CAMINHO_CONVITES,
   ResultadoEntrada,
   SecaoPainel,
   caminhoPainel,
+  ehCaminhoDeConvites,
   entrarNoPainel,
   escolherAcademia,
   guardarAcademia,
@@ -14,7 +16,16 @@ import {
   observarSessao,
   papelPodeVer,
   sairDoPainel,
+  usuarioDaSessao,
 } from "../../lib/painel";
+import {
+  aceitePendente,
+  avisoDoLinkNovo,
+  enviarLinkNovo,
+  listarMeusConvites,
+  renovarSessao,
+  senhaSemResposta,
+} from "../../lib/convites";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -27,6 +38,8 @@ import { TurmasSecao } from "./turmas";
 import { CobrancasSecao } from "./cobrancas";
 import { MatriculasSecao } from "./matriculas";
 import { GraduacoesSecao } from "./graduacoes";
+import { EquipeSecao } from "./equipe";
+import { ConvitesTela, RenovacaoQueFalta, concluirRenovacao } from "./convites";
 import { PainelContexto, PainelContextoValor } from "./contexto";
 
 const ROTULO_PAPEL: Record<AcademiaDoMembro["papel"], string> = {
@@ -65,11 +78,29 @@ function ehCliqueSimples(e: React.MouseEvent): boolean {
 
 type Estado =
   | { fase: "carregando" }
-  | { fase: "login" }
+  | { fase: "login"; aviso?: string }
   // Há sessão guardada, mas não deu para confirmá-la ou carregar as academias
   // (rede, Auth fora do ar): nada de dados, nem de formulário fingindo que saiu.
   | { fase: "falha_ao_carregar" }
-  | { fase: "falha_ao_sair" }
+  // `global` e `aviso`: a saída que falhou era a da senha incerta (o link novo
+  // já foi enviado); a nova tentativa repete a mesma saída, sem outro e-mail.
+  | { fase: "falha_ao_sair"; global?: true; aviso?: string }
+  // Há sessão, mas o login não é da equipe de nenhuma academia: quem chegou
+  // por um convite e ainda não aceitou, ou quem foi desativado.
+  | { fase: "sem_equipe" }
+  // Saiu de /painel/convites com a senha salva ou o convite aceito, mas a
+  // sessão ainda não vale para os vínculos afetados: o painel só abre depois
+  // de renovar (`academiaId`: o vínculo aceito; sem ele, todos).
+  | {
+      fase: "sessao_pendente";
+      academiaId?: string;
+      conviteId?: string;
+      incerto?: true;
+      tentouDeNovo?: true;
+      /** Senha incerta: o link novo sendo enviado, ou a falha ao enviar. */
+      enviandoLink?: true;
+      erroDoLink?: string;
+    }
   | { fase: "pronto"; academias: AcademiaDoMembro[] };
 
 export const PainelApp: React.FC = () => {
@@ -83,18 +114,91 @@ export const PainelApp: React.FC = () => {
   // dele é da própria tentativa, não de outra aba.
   const publicando = useRef<string | null>(null);
 
-  const carregar = useCallback(() => {
+  // Número de convites pendentes do login, para o link no cabeçalho.
+  const [convitesPendentes, setConvitesPendentes] = useState(0);
+  // Convite aceito: a tela espera a carga que abre a academia.
+  const [abrindoAceita, setAbrindoAceita] = useState(false);
+  const emConvites = ehCaminhoDeConvites(caminho);
+  // Última gravação da tela de convites (senha, aceite, nova renovação), com o
+  // login que a fez: ao sair da rota, o painel espera por ela.
+  const gravacao = useRef<{ login: string | null | undefined; fim: Promise<RenovacaoQueFalta> } | null>(null);
+  // Saída dos convites que não relê: a do próprio aceite (que já carregou e
+  // abre a academia aceita) e a do Sair (que decide sozinho o que mostrar).
+  const saidaSemRecarga = useRef(false);
+  // Saída (signOut) em andamento: nenhuma carga ou navegação disparada por um
+  // aceite ou pela troca de rota vale até ela terminar.
+  const saindo = useRef(false);
+  // A última saída falhou (a sessão pode ter ficado): nenhuma releitura, por
+  // nenhuma rota (Voltar e Avançar inclusive), até um Sair dar certo.
+  const saidaFalhou = useRef(false);
+  const estavaEmConvites = useRef(emConvites);
+
+  // `alvo`: academia a abrir quando a carga terminar (a do convite recém-aceito).
+  // Antes das academias, a senha e o aceite desta sessão que ficaram pendentes
+  // (marcas no navegador, que sobrevivem à recarga): senha incerta, o painel
+  // não abre e só oferece o link novo; gravada, renova antes de ler; aceite
+  // sem resposta, repete o aceite; aceito, renova antes de ler.
+  const carregar = useCallback((alvo?: string) => {
     const minha = ++geracao.current;
-    listarMinhasAcademias()
-      .then((academias) => {
-        if (minha !== geracao.current) return;
-        setEstado(academias.length ? { fase: "pronto", academias } : { fase: "login" });
+    return senhaSemResposta()
+      .then(async (senha): Promise<Estado | null> => {
+        if (senha === "incerta") return { fase: "sessao_pendente", incerto: true };
+        if (senha === "gravada" && !(await renovarSessao().catch(() => false))) return { fase: "sessao_pendente" };
+        // Aceite pendente da sessão: sem resposta, repetir o aceite decide
+        // (Tentar de novo); aceito, renova antes de ler.
+        const aceite = await aceitePendente();
+        if (aceite?.incerto) {
+          return { fase: "sessao_pendente", academiaId: aceite.academiaId, conviteId: aceite.conviteId, incerto: true };
+        }
+        if (aceite && !(await renovarSessao(aceite.academiaId).catch(() => false))) {
+          return { fase: "sessao_pendente", academiaId: aceite.academiaId };
+        }
+        return null;
+      })
+      .then(async (pendente): Promise<Estado> => {
+        if (pendente) return pendente;
+        const academias = await listarMinhasAcademias();
+        if (academias.length) return { fase: "pronto", academias };
+        return (await usuarioDaSessao()) ? { fase: "sem_equipe" } : { fase: "login" };
+      })
+      .then((novo) => {
+        if (minha !== geracao.current || saindo.current || saidaFalhou.current) return;
+        const aceita = alvo && novo.fase === "pronto" ? novo.academias.find((a) => a.academia_id === alvo) : undefined;
+        if (aceita) {
+          if (ehCaminhoDeConvites(window.location.pathname)) saidaSemRecarga.current = true;
+          guardarAcademia(aceita.slug);
+          navegar(caminhoPainel(aceita.slug));
+        } else if (alvo) {
+          if (ehCaminhoDeConvites(window.location.pathname)) saidaSemRecarga.current = true;
+          navegar("/painel");
+        }
+        setEstado(novo);
       })
       .catch(() => {
         if (minha !== geracao.current) return;
         setEstado({ fase: "falha_ao_carregar" });
       });
-  }, []);
+  }, [navegar]);
+
+  // Convites pendentes do login: só um aviso no cabeçalho, e falha não atrapalha.
+  useEffect(() => {
+    if (estado.fase !== "pronto" && estado.fase !== "sem_equipe") {
+      setConvitesPendentes(0);
+      return;
+    }
+    let vale = true;
+    listarMeusConvites()
+      .then((lista) => {
+        if (vale) setConvitesPendentes(lista.length);
+      })
+      .catch(() => {
+        if (vale) setConvitesPendentes(0);
+      });
+    return () => {
+      vale = false;
+    };
+    // Sair de /painel/convites relê: o login pode ter recusado ou aceitado lá.
+  }, [estado, emConvites]);
 
   useEffect(() => {
     carregar();
@@ -102,6 +206,52 @@ export const PainelApp: React.FC = () => {
       geracao.current++;
     };
   }, [carregar]);
+
+  // Saída de /painel/convites por qualquer caminho (botão, Voltar do
+  // navegador, link): a senha ou um aceite podem ter mudado as academias, e a
+  // lista de antes não vale. Espera a gravação em andamento do mesmo login
+  // terminar e faz a renovação que ainda faltar: confirmada, relê; senão o
+  // painel fica em sessao_pendente até renovar (ou sair). A nova carga também
+  // invalida a do aceite em andamento, que então não navega mais. Durante um
+  // Sair, nada disso roda.
+  useEffect(() => {
+    const estava = estavaEmConvites.current;
+    estavaEmConvites.current = emConvites;
+    if (!estava || emConvites) return;
+    if (saindo.current || saidaFalhou.current) return;
+    if (saidaSemRecarga.current) {
+      saidaSemRecarga.current = false;
+      return;
+    }
+    const minha = ++geracao.current;
+    setEstado({ fase: "carregando" });
+    // A gravação continua guardada até a sessão se confirmar: outra saída
+    // (Voltar, Avançar, Voltar) espera a mesma gravação e renova de novo.
+    const g = gravacao.current;
+    const resolvida = () => {
+      if (gravacao.current === g) gravacao.current = null;
+      return true;
+    };
+    const preparar = async () => {
+      if (!g) return true;
+      if (g.login !== usuarioAtual.current) return resolvida();
+      const falta = await g.fim.catch((): RenovacaoQueFalta => null);
+      if (!falta) return resolvida();
+      const fim = await concluirRenovacao(falta);
+      if (fim === "ok") return resolvida();
+      if (minha === geracao.current) {
+        setEstado({
+          fase: "sessao_pendente",
+          academiaId: falta.academiaId,
+          ...(fim === "incerto" ? { conviteId: falta.conviteId, incerto: true as const } : {}),
+        });
+      }
+      return false;
+    };
+    void preparar().then((ok) => {
+      if (ok && minha === geracao.current) void carregar();
+    });
+  }, [emConvites, carregar]);
 
   // Saída ou troca de login em outra aba: a tela não fica com academias,
   // papel e menu do usuário anterior.
@@ -115,6 +265,8 @@ export const PainelApp: React.FC = () => {
         // Qualquer outra mudança (saída, ou entrada em outra aba) invalida a
         // carga e a tentativa de login em andamento.
         geracao.current++;
+        // A sessão da saída que falhou não é mais a deste aparelho.
+        saidaFalhou.current = false;
         if (usuarioId === null) {
           setEstado({ fase: "login" });
           return;
@@ -139,15 +291,36 @@ export const PainelApp: React.FC = () => {
     if (correto !== caminho) substituir(correto);
   }, [estado, caminho, substituir]);
 
-  const sair = async () => {
+  // `global`: encerra no servidor todas as sessões do login (senha incerta).
+  // `aviso`: mostrado na tela de login (o link novo da senha incerta).
+  const encerrar = async (escopo: "local" | "global", aviso?: string) => {
+    saindo.current = true;
     geracao.current++;
-    const saiu = await sairDoPainel();
+    gravacao.current = null;
+    let saiu = false;
+    try {
+      saiu = await sairDoPainel(escopo);
+    } finally {
+      // Invalida também a carga que um aceite tenha começado durante a espera.
+      geracao.current++;
+      saindo.current = false;
+    }
     guardarAcademia(null);
+    // Saindo de /painel/convites, a troca de rota não relê: falha_ao_sair
+    // não pode virar uma carga que reabriria o painel com a sessão que ficou.
+    if (ehCaminhoDeConvites(window.location.pathname)) saidaSemRecarga.current = true;
     navegar("/painel");
     // Se a sessão pode ter ficado guardada, não finge que saiu: esconde a
     // academia e pede nova tentativa (computador compartilhado da recepção).
-    setEstado(saiu ? { fase: "login" } : { fase: "falha_ao_sair" });
+    saidaFalhou.current = !saiu;
+    setEstado(
+      saiu
+        ? { fase: "login", ...(aviso ? { aviso } : {}) }
+        : { fase: "falha_ao_sair", ...(escopo === "global" ? { global: true as const } : {}), ...(aviso ? { aviso } : {}) }
+    );
   };
+  const sair = () => encerrar("local");
+  const sairDeTodos = (aviso?: string) => encerrar("global", aviso);
 
   // Login pelo formulário. O resultado só vale se nada mudou enquanto ele
   // corria: nenhuma carga mais nova (saída, troca de usuário, outra tentativa)
@@ -176,6 +349,7 @@ export const PainelApp: React.FC = () => {
       if (res.sessaoPodeTerFicado) {
         geracao.current++;
         guardarAcademia(null);
+        saidaFalhou.current = true;
         setEstado({ fase: "falha_ao_sair" });
         return null;
       }
@@ -188,8 +362,114 @@ export const PainelApp: React.FC = () => {
     return res;
   };
 
+  // A tela de convites tem a própria carga: não depende das academias do
+  // painel (nem da falha ao carregá-las). A chave remonta a tela quando o
+  // login muda (saída ou entrada em outra aba), sem sobrar convites de outro.
+  if (emConvites && estado.fase !== "falha_ao_sair") {
+    const logado = estado.fase === "pronto" || estado.fase === "sem_equipe" || estado.fase === "sessao_pendente";
+    // Login que abriu a tela: o aceite de um login não abre nada para outro.
+    const doLogin = usuarioAtual.current;
+    const anterior = gravacao.current;
+    return (
+      <Moldura aoSair={logado ? sair : undefined}>
+        {abrindoAceita ? (
+          <p className="text-sm text-zinc-500" role="status">Abrindo a academia...</p>
+        ) : (
+          <ConvitesTela
+            key={String(doLogin)}
+            // A saída da rota relê as academias (efeito acima).
+            aoIrParaPainel={() => navegar("/painel")}
+            aoGravar={(fim) => {
+              gravacao.current = { login: doLogin, fim };
+            }}
+            // Saiu e voltou com uma gravação deste login ainda sem a sessão
+            // confirmada: a tela nova espera por ela, sem começar outra.
+            gravacaoAnterior={anterior && anterior.login === doLogin ? anterior.fim : undefined}
+            aoSairDeTodos={sairDeTodos}
+            aoAceitar={(academiaId) => {
+              if (usuarioAtual.current !== doLogin || saindo.current) return;
+              gravacao.current = null;
+              setAbrindoAceita(true);
+              void carregar(academiaId).finally(() => setAbrindoAceita(false));
+            }}
+          />
+        )}
+      </Moldura>
+    );
+  }
+
   if (estado.fase === "carregando") {
     return <p className="py-16 text-center text-sm text-zinc-500" role="status">Carregando o painel...</p>;
+  }
+
+  if (estado.fase === "sessao_pendente") {
+    const { academiaId, conviteId, incerto } = estado;
+    // Senha com a resposta perdida e sem prova: a tentativa pode ainda chegar
+    // ao banco. Só a saída global (que derruba a sessão dela) e o link de novo.
+    const senhaIncerta = incerto && !academiaId;
+    // O link do convite já foi usado: manda um novo e só então sai de todos
+    // os aparelhos. Sem o link, fica aqui com o erro.
+    const pedirLinkNovo = async () => {
+      const minha = ++geracao.current;
+      setEstado({ fase: "sessao_pendente", incerto: true, enviandoLink: true });
+      const res = await enviarLinkNovo();
+      if (minha !== geracao.current) return;
+      if (!res.sucesso) {
+        setEstado({ fase: "sessao_pendente", incerto: true, erroDoLink: res.mensagem });
+        return;
+      }
+      await sairDeTodos(avisoDoLinkNovo(res.email));
+    };
+    const tentarDeNovo = () => {
+      const minha = ++geracao.current;
+      setEstado({ fase: "carregando" });
+      void concluirRenovacao({ academiaId, conviteId, ...(incerto ? { incerto } : {}) }).then((fim) => {
+        if (minha !== geracao.current) return;
+        if (fim === "ok") {
+          gravacao.current = null;
+          void carregar(academiaId);
+          return;
+        }
+        // Conferida e gravada, só falta a renovação: deixa de ser incerta.
+        setEstado({ fase: "sessao_pendente", academiaId, ...(fim === "incerto" ? { conviteId, incerto } : {}), tentouDeNovo: true });
+      });
+    };
+    return (
+      <Moldura aoSair={senhaIncerta ? () => sairDeTodos() : sair}>
+        <div role="alert" className="max-w-lg mx-auto border-l-2 border-red-500 pl-4">
+          <p className="text-sm text-zinc-200">
+            {incerto
+              ? academiaId
+                ? "A conexão caiu durante o aceite do convite, e não deu para saber se ele foi gravado. O painel abre depois de tentar de novo."
+                : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Peça um link novo: ele chega no seu e-mail, e esta sessão termina em todos os aparelhos."
+              : academiaId
+                ? "O convite foi aceito, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."
+                : "A senha foi salva, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."}
+          </p>
+          {estado.erroDoLink && <p className="mt-2 text-sm text-red-400">{estado.erroDoLink}</p>}
+          {estado.tentouDeNovo && !senhaIncerta && (
+            <p className="mt-2 text-sm text-red-400">
+              {incerto ? "A conexão ainda não voltou. Tente de novo em instantes." : "Ainda não foi possível atualizar a sessão."}
+            </p>
+          )}
+          {!senhaIncerta && (
+            <p className="mt-2 text-xs text-zinc-500">
+              Se não der certo, saia e entre de novo com o seu e-mail e a sua senha.
+            </p>
+          )}
+        </div>
+        <div className="flex justify-center gap-3 mt-6">
+          {senhaIncerta ? (
+            <Button onClick={pedirLinkNovo} disabled={estado.enviandoLink}>Receber um link novo</Button>
+          ) : (
+            <>
+              <Button onClick={tentarDeNovo}>{incerto ? "Tentar de novo" : "Atualizar a sessão"}</Button>
+              <Button variant="outline" onClick={sair}>Sair deste aparelho</Button>
+            </>
+          )}
+        </div>
+      </Moldura>
+    );
   }
 
   if (estado.fase === "falha_ao_carregar") {
@@ -217,8 +497,10 @@ export const PainelApp: React.FC = () => {
   }
 
   if (estado.fase === "falha_ao_sair") {
+    const { global, aviso } = estado;
+    const sairDeNovo = () => (global ? sairDeTodos(aviso) : sair());
     return (
-      <Moldura aoSair={sair}>
+      <Moldura aoSair={sairDeNovo}>
         <Alert variant="destructive" role="alert" className="max-w-lg mx-auto">
           <AlertDescription>
             Não foi possível encerrar a sessão neste aparelho, e ela pode continuar ativa. Verifique a conexão
@@ -226,7 +508,31 @@ export const PainelApp: React.FC = () => {
           </AlertDescription>
         </Alert>
         <div className="text-center mt-6">
-          <Button onClick={sair}>Tentar sair de novo</Button>
+          <Button onClick={sairDeNovo}>Tentar sair de novo</Button>
+        </div>
+      </Moldura>
+    );
+  }
+
+  if (estado.fase === "sem_equipe") {
+    return (
+      <Moldura aoSair={sair} convites={convitesPendentes} aoAbrirConvites={() => navegar(CAMINHO_CONVITES)}>
+        <div className="max-w-xl">
+          <h1 className="text-2xl font-extrabold text-white">Você ainda não faz parte de nenhuma equipe</h1>
+          <p className="mt-3 text-sm text-zinc-300">
+            Quando uma academia convidar você, o convite chega por e-mail e aparece em Seus convites.
+          </p>
+          <a
+            href={CAMINHO_CONVITES}
+            onClick={(e) => {
+              if (!ehCliqueSimples(e)) return;
+              e.preventDefault();
+              navegar(CAMINHO_CONVITES);
+            }}
+            className="mt-6 inline-flex h-10 items-center rounded-lg border border-zinc-700 bg-zinc-900/50 px-4 text-sm font-medium hover:bg-zinc-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+          >
+            Ver seus convites
+          </a>
         </div>
       </Moldura>
     );
@@ -234,7 +540,7 @@ export const PainelApp: React.FC = () => {
 
   if (estado.fase === "login") {
     return (
-      <LoginPainel entrar={entrar} />
+      <LoginPainel entrar={entrar} aviso={estado.aviso} />
     );
   }
 
@@ -280,7 +586,7 @@ export const PainelApp: React.FC = () => {
 
   return (
     <PainelContexto.Provider value={contexto}>
-      <Moldura aoSair={sair}>
+      <Moldura aoSair={sair} convites={convitesPendentes} aoAbrirConvites={() => navegar(CAMINHO_CONVITES)}>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h1 className="text-2xl font-extrabold text-white">{academia.nome}</h1>
@@ -348,6 +654,8 @@ export const PainelApp: React.FC = () => {
               <CobrancasSecao key={academia.academia_id} />
             ) : secaoVisivel === "graduacoes" ? (
               <GraduacoesSecao key={academia.academia_id} />
+            ) : secaoVisivel === "equipe" ? (
+              <EquipeSecao key={academia.academia_id} />
             ) : (
               <SecaoEmConstrucao secao={secaoVisivel} />
             )}
@@ -358,16 +666,39 @@ export const PainelApp: React.FC = () => {
   );
 };
 
-const Moldura: React.FC<{ aoSair: () => void; children: React.ReactNode }> = ({ aoSair, children }) => (
+const Moldura: React.FC<{
+  // Sem `aoSair`: não há sessão para encerrar (tela de convites sem login).
+  aoSair?: () => void;
+  convites?: number;
+  aoAbrirConvites?: () => void;
+  children: React.ReactNode;
+}> = ({ aoSair, convites = 0, aoAbrirConvites, children }) => (
   <div className="min-h-screen bg-zinc-950 text-zinc-100">
     <header className="border-b border-zinc-800">
       <div className="container mx-auto px-4 h-14 flex items-center justify-between">
         <span className="flex items-center gap-2 font-extrabold text-white">
           <Shield className="w-5 h-5 text-red-500" /> HONOR TEAM <Badge variant="secondary">Painel</Badge>
         </span>
-        <Button variant="ghost" size="sm" onClick={aoSair}>
-          <LogOut className="w-4 h-4 mr-1.5" /> Sair
-        </Button>
+        <span className="flex items-center gap-2">
+          {convites > 0 && aoAbrirConvites && (
+            <a
+              href={CAMINHO_CONVITES}
+              onClick={(e) => {
+                if (!ehCliqueSimples(e)) return;
+                e.preventDefault();
+                aoAbrirConvites();
+              }}
+              className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+            >
+              Convites ({convites})
+            </a>
+          )}
+          {aoSair && (
+            <Button variant="ghost" size="sm" onClick={aoSair}>
+              <LogOut className="w-4 h-4 mr-1.5" /> Sair
+            </Button>
+          )}
+        </span>
       </div>
     </header>
     <main className="container mx-auto px-4 py-8">{children}</main>
@@ -421,7 +752,8 @@ const EscolhaDeAcademia: React.FC<{
 const LoginPainel: React.FC<{
   // `null`: tentativa descartada porque a sessão mudou no meio.
   entrar: (email: string, senha: string) => Promise<ResultadoEntrada | null>;
-}> = ({ entrar }) => {
+  aviso?: string;
+}> = ({ entrar, aviso }) => {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState<string | null>(null);
@@ -444,6 +776,7 @@ const LoginPainel: React.FC<{
           <CardDescription>Entre com o e-mail e a senha da sua conta da academia.</CardDescription>
         </CardHeader>
         <CardContent>
+          {aviso && <p role="status" className="mb-4 text-sm text-emerald-400">{aviso}</p>}
           <form onSubmit={enviar} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="painel-email">E-mail</Label>

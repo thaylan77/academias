@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   AcademiaDoMembro,
   caminhoPainel,
+  ehCaminhoDeConvites,
   escolherAcademia,
   itensDoMenu,
   lerCaminhoPainel,
@@ -14,6 +15,14 @@ const A: AcademiaDoMembro = { academia_id: "a", nome: "Academia A", slug: "acade
 const B: AcademiaDoMembro = { academia_id: "b", nome: "Academia B", slug: "academia-b", papel: "professor", ativa: false, fuso: "America/Fortaleza" };
 
 describe("Menu por papel (tabela do AGENTS.md)", () => {
+  it("Equipe só para dono e admin", () => {
+    expect(papelPodeVer("dono", "equipe")).toBe(true);
+    expect(papelPodeVer("admin", "equipe")).toBe(true);
+    expect(papelPodeVer("professor", "equipe")).toBe(false);
+    expect(papelPodeVer("recepcao", "equipe")).toBe(false);
+    expect(lerCaminhoPainel("/painel/academia-a/equipe")).toEqual({ slug: "academia-a", secao: "equipe", item: null });
+  });
+
   it("professor não vê matrículas nem cobranças", () => {
     const secoes = itensDoMenu("professor").map((i) => i.secao);
     expect(secoes).toEqual(["inicio", "alunos", "turmas", "graduacoes"]);
@@ -29,7 +38,7 @@ describe("Menu por papel (tabela do AGENTS.md)", () => {
 
   it("dono e admin veem tudo", () => {
     for (const papel of ["dono", "admin"] as const) {
-      expect(itensDoMenu(papel)).toHaveLength(6);
+      expect(itensDoMenu(papel).map((i) => i.secao)).toEqual(["inicio", "alunos", "turmas", "matriculas", "cobrancas", "graduacoes", "equipe"]);
     }
   });
 });
@@ -52,6 +61,14 @@ describe("Qual academia abrir", () => {
 });
 
 describe("Caminhos do painel", () => {
+  it("/painel/convites é a tela dos convites, não uma academia", () => {
+    expect(ehCaminhoDeConvites("/painel/convites")).toBe(true);
+    expect(ehCaminhoDeConvites("/painel/convites/")).toBe(true);
+    expect(ehCaminhoDeConvites("/painel/convites/alunos")).toBe(false);
+    expect(ehCaminhoDeConvites("/painel/academia-a")).toBe(false);
+    expect(ehCaminhoDeConvites("/convites")).toBe(false);
+  });
+
   it("lê e monta /painel, /painel/<slug> e /painel/<slug>/<seção>", () => {
     expect(lerCaminhoPainel("/painel")).toEqual({ slug: null, secao: "inicio", item: null });
     expect(lerCaminhoPainel("/painel/academia-a")).toEqual({ slug: "academia-a", secao: "inicio", item: null });
@@ -225,7 +242,7 @@ describe("Academias do login", () => {
 
     it("recusa (sem vínculo ou erro ao carregar) não toca a sessão do navegador, nem a de outro usuário", async () => {
       const casos: Array<[unknown[], boolean, string]> = [
-        [SO_TOTEM, false, "Este login não faz parte da equipe de nenhuma academia."],
+        [SO_TOTEM, false, "Este login não faz parte da equipe de nenhuma academia. Se você recebeu um convite, abra o link que chegou no seu e-mail."],
         [VINCULOS, true, "Não foi possível carregar suas academias. Verifique a conexão e tente de novo."],
       ];
       for (const [vinculos, comErro, mensagem] of casos) {
@@ -355,6 +372,13 @@ describe("Academias do login", () => {
     const lib = await carregarComCliente(cliente);
     expect(await lib.sairDoPainel()).toBe(true);
     expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+  });
+
+  it("sair global encerra no servidor todas as sessões do login", async () => {
+    const cliente = clienteFalso(VINCULOS, {});
+    const lib = await carregarComCliente(cliente);
+    expect(await lib.sairDoPainel("global")).toBe(true);
+    expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "global" });
   });
 
   it("sair avisa quando a sessão pode ter ficado guardada (erro devolvido ou lançado)", async () => {

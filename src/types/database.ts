@@ -656,6 +656,11 @@ isOneToOne: false
 "convite_papel_ativo_sessao":
 { Args: { "p_academia_id": string }; Returns: string
                            },
+"convites_pendentes_da_academia":
+{ Args: { "p_academia_id": string }; Returns: {
+              "de_quem_pode": boolean,"email": string,"expira_em": string,"id": string,"papel": string
+            }[]
+                           },
 "criar_academia":
 { Args: { "p_nome": string,"p_slug": string }; Returns: string
                            },
@@ -730,9 +735,12 @@ isOneToOne: false
 "membros_reconfere_autor":
 { Args: { "p_academia_id": string,"p_papel_antes": string,"p_papel_depois": string }; Returns: undefined
                            },
+"meu_convite_aceito":
+{ Args: { "p_convite_id": string }; Returns: boolean
+                           },
 "meus_convites":
 { Args: Record<PropertyKey, never>; Returns: {
-              "academia_id": string,"academia_nome": string,"convite_id": string,"expira_em": string,"papel": string
+              "academia_ativa": boolean,"academia_id": string,"academia_nome": string,"convite_id": string,"expira_em": string,"papel": string
             }[]
                            },
 "neutralizar_conta_nao_confirmada_interna":

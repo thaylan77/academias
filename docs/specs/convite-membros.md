@@ -386,6 +386,22 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   transação própria (`registrar_tentativa_senha_interna`): no máximo 5 por
   conta em 15 minutos; a partir daí, 429 `limite_tentativas`.
   Sucesso: `{ ok: true }`, e o front renova a sessão.
+  Resposta perdida (sem código): o front confere a prova desta sessão. Sem
+  ela, a tentativa pode ainda chegar ao banco e sobrescrever uma senha
+  nova da mesma sessão, então a sessão não grava outra senha, nem depois
+  de recarregar a página: a marca fica no navegador, presa ao
+  `session_id`, gravada antes do envio. Com a senha gravada (resposta ou
+  prova), a marca passa a "falta renovar" e só sai quando a renovação
+  confirma os vínculos; o painel e a tela renovam antes de abrir. Só uma
+  recusa que garante que nada foi gravado apaga a marca; `erro_interno`
+  (a função pode ter perdido a resposta do banco) e código desconhecido
+  contam como resposta perdida. O aceite segue o mesmo desenho: marca
+  "enviado" antes do RPC (sem resposta, a próxima carga repete o aceite) e
+  "renovar" depois de gravado, até a renovação confirmar o vínculo. A única saída é pedir um link novo (link
+  mágico para `/painel/convites`, sem criar conta, porque o do convite é
+  de uso único) e sair de todos os aparelhos (`signOut` global). Como a
+  função exige a sessão viva com trava, a tentativa atrasada termina antes
+  da saída ou é recusada.
 
 **Dependência de ambiente:** o SMTP padrão do Supabase só entrega para os
 e-mails da equipe do projeto e tem limite baixo por hora. Para convidar
@@ -437,6 +453,32 @@ manualmente, pelo SQL do projeto.
 
 `convites` precisa entrar na lista de segmentos que o painel reconhece. Não
 é slug de academia, porque fica dentro de `/painel`.
+
+Implementado na issue #102:
+
+- **Equipe** é um quadro agrupado por papel (Dono, Administração,
+  Professores, Recepção, Totem quando houver, e Fora da equipe para
+  inativos e convites vencidos ou sem efeito). O convite pendente aparece no
+  grupo do papel dele. "+ Convidar <papel>" fica no fim de cada grupo e abre
+  o e-mail na própria linha. O totem aparece só para consulta. Academia
+  suspensa mostra o quadro sem nenhuma ação. Reenviar e "Convidar de novo"
+  chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
+  pendente).
+- **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
+  quer você na equipe como <papel>"). Com `app_metadata.definir_senha`, a
+  senha vem como etapa 1 (pela `concluir-senha`) e o aceite fica desligado
+  até ela ser salva. `senha_pendente` no aceite traz a etapa de volta.
+  Depois da senha e do aceite, o front renova a sessão (marco
+  `vale_a_partir`). Após o aceite, o painel abre na academia aceita. Sem
+  sessão, a tela pede o link do e-mail e não oferece login com senha
+  (`convite_exige_link`).
+- Login com sessão e sem academia vê "Você ainda não faz parte de nenhuma
+  equipe", com o link para os convites. Antes, essa pessoa voltava ao
+  formulário de login. O cabeçalho mostra "Convites (n)" quando há
+  pendentes.
+- O slug `convites` foi reservado (migration `slug_reservado_convites`,
+  check `academias_slug_nao_reservado`). Sem isso, uma academia com esse
+  slug teria o painel engolido pela tela dos convites.
 
 ## 6. Testes obrigatórios
 

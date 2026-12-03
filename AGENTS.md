@@ -197,7 +197,7 @@ Plano, status e slug da academia só mudam via `service_role` (billing do SaaS).
 
 | Nome                                   | Quem chama   | Faz                                                        |
 |----------------------------------------|--------------|------------------------------------------------------------|
-| `criar_academia(nome, slug)`           | logado       | onboarding: cria academia em trial e vira dono; recusa slug reservado (`painel`, `portal`, `api`, `admin`, `entrar`, `assets`) |
+| `criar_academia(nome, slug)`           | logado       | onboarding: cria academia em trial e vira dono; recusa slug reservado (`painel`, `portal`, `api`, `admin`, `entrar`, `assets`, `convites`) |
 | `academia_publica(slug)`               | anon         | dados públicos para a página de matrícula                  |
 | `matricula_online(slug, dados)`        | anon         | cria aluno + matrícula `pendente` (recepção aprova)        |
 | `vincular_meu_cadastro_aluno()`        | logado       | liga login (e-mail confirmado) aos alunos ativos           |
@@ -225,8 +225,10 @@ Plano, status e slug da academia só mudam via `service_role` (billing do SaaS).
 | `assumir_envio_convite_interna(envio_id)` / `liberar_reservas_abandonadas_interna(idade?)` | Edge Function `convidar-membro` / job pg_cron a cada minuto (service_role) | o worker assume a reserva logo antes de chamar o Auth (`tentativa_em`); o job libera a reserva que ninguém assumiu em 2 minutos |
 | `expurgar_convites_envios(lote?)` | job pg_cron (06:30 UTC) | apaga de `convites_envios` os registros fora das janelas da C10 (mais de 3 dias), em lotes |
 | `cancelar_convite(convite_id)` | dono, admin | cancela convite pendente (admin não cancela o de dono) |
-| `meus_convites()` / `aceitar_convite(convite_id)` / `recusar_convite(convite_id)` | logado | convites pendentes do e-mail confirmado do login; o aceite grava em `membros_academia` (novo, reativação ou troca do papel `aluno`) |
+| `meus_convites()` / `aceitar_convite(convite_id)` / `recusar_convite(convite_id)` | logado | convites pendentes do e-mail confirmado do login, com `academia_ativa` (suspensa: aceite e recusa recusados); o aceite grava em `membros_academia` (novo, reativação ou troca do papel `aluno`) |
 | `equipe_da_academia(academia_id)` | dono, admin | membros da equipe e o totem, sem o papel `aluno`; e-mail só de vínculo verificado (`membros_academia.verificado`: convite aceito, criação da academia ou `service_role`; os anteriores ao convite ficam sem e-mail até um aceite) |
+| `convites_pendentes_da_academia(academia_id)` | dono, admin | convites com status pendente (os vencidos também) e `de_quem_pode`, calculado no servidor (`convite_de_quem_pode` não é executável por `authenticated`) |
+| `meu_convite_aceito(convite_id)` | logado | o convite (pelo id) foi aceito por este login; a tela consulta depois de repetir um aceite com a resposta perdida (a repetição espera a tentativa em andamento) |
 | `registrar_graduacao(academia_id, dados)` | dono, admin, professor | graduação com data no dia da academia (nunca no futuro) e grau dentro da faixa |
 | `vw_graduacao_atual`                   | equipe/aluno | faixa e grau atuais por modalidade                         |
 | `vw_progresso_graduacao`               | equipe/aluno | aulas e meses desde a última graduação, campo `apto`       |
@@ -368,8 +370,6 @@ Conta como **código que roda**:
 
 - Matrícula online atrás de Edge Function com captcha (Cloudflare Turnstile);
   depois revogar `matricula_online` de `anon`.
-- Convite de membros: telas Equipe e `/painel/convites` (banco e Edge
-  Functions prontos).
 - Financeiro: Edge Functions do gateway e do webhook e emissão automática
   das cobranças geradas pelo job diário (spec em `docs/specs/financeiro-gateway-webhook.md`;
   funções `*_interna` e `gateway_*` são só para `service_role`).
