@@ -3,7 +3,7 @@
 -- liberar_reservas_abandonadas_interna.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(18);
 
 insert into public.academias (id, nome, slug, status) values
   ('e7f00000-0000-4000-8000-00000000000a', 'Reservas', 'reservas-teste', 'ativa');
@@ -80,6 +80,32 @@ select is((select string_agg(email || '=' || (liberado_em is not null)::text || 
              from public.convites_envios where email like 'confere-%'),
   'confere-cancelada@reserva.test=true/false,confere-valida@reserva.test=false/false',
   'a reserva do cancelado é liberada; a do válido fica em aberto, sem ser assumida');
+
+-- Academia suspensa (C6): o worker não toca no Auth, nem quando a suspensão
+-- vem entre a conferência e a tomada da reserva.
+insert into public.academias (id, nome, slug, status) values
+  ('e7f00000-0000-4000-8000-00000000000b', 'Reservas suspensa', 'reservas-suspensa', 'suspensa'),
+  ('e7f00000-0000-4000-8000-00000000000c', 'Reservas suspende depois', 'reservas-suspende-depois', 'ativa');
+insert into public.convites_equipe (id, academia_id, email, papel, expira_em, status) values
+  ('e7f00000-0000-4000-8000-0000000002c8', 'e7f00000-0000-4000-8000-00000000000b', 'suspensa@reserva.test', 'professor', now() + interval '7 days', 'pendente'),
+  ('e7f00000-0000-4000-8000-0000000002c9', 'e7f00000-0000-4000-8000-00000000000c', 'suspende-depois@reserva.test', 'professor', now() + interval '7 days', 'pendente');
+insert into public.convites_envios (id, email, convite_id, reservado_em) values
+  ('e7f00000-0000-4000-8000-000000000009', 'suspensa@reserva.test', 'e7f00000-0000-4000-8000-0000000002c8', now()),
+  ('e7f00000-0000-4000-8000-000000000010', 'suspende-depois@reserva.test', 'e7f00000-0000-4000-8000-0000000002c9', now());
+set local role service_role;
+select is(public.conferir_envio_convite_interna('e7f00000-0000-4000-8000-000000000009'), false,
+  'academia suspensa: a conferência recusa e libera a reserva');
+select is(public.conferir_envio_convite_interna('e7f00000-0000-4000-8000-000000000010'), true,
+  'academia ativa na conferência');
+reset role;
+update public.academias set status = 'suspensa' where id = 'e7f00000-0000-4000-8000-00000000000c';
+set local role service_role;
+select is(public.assumir_envio_convite_interna('e7f00000-0000-4000-8000-000000000010'), false,
+  'suspensa entre a conferência e a tomada: o worker não assume a reserva');
+reset role;
+select is((select string_agg((liberado_em is not null)::text || '/' || (tentativa_em is not null)::text, ',' order by email)
+             from public.convites_envios where email in ('suspensa@reserva.test', 'suspende-depois@reserva.test')),
+  'true/false,true/false', 'as duas reservas ficam liberadas, sem tentativa');
 
 select * from finish();
 rollback;

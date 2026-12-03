@@ -233,23 +233,30 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_reserva public.convites_envios;
-  v_status  text;
-  v_expira  timestamptz;
-  v_valido  boolean;
+  v_reserva  public.convites_envios;
+  v_academia uuid;
+  v_status   text;
+  v_expira   timestamptz;
+  v_valido   boolean;
 begin
   select v.* into v_reserva from public.convites_envios v where v.id = p_envio_id;
   if v_reserva.id is null then
     return false;
   end if;
 
+  -- Travas na ordem de criar_convite_interna: academia, convite, endereço.
+  -- A da academia (for share) serializa com a troca de status da assinatura.
+  select c.academia_id into v_academia from public.convites_equipe c where c.id = v_reserva.convite_id;
+  perform 1 from public.academias a where a.id = v_academia for share;
   select c.status, c.expira_em into v_status, v_expira
     from public.convites_equipe c where c.id = v_reserva.convite_id
      for share;
   perform pg_advisory_xact_lock(hashtextextended('convite_email:' || v_reserva.email, 0));
-  -- O prazo com o relógio depois das esperas: o convite pode vencer enquanto
-  -- esta chamada espera a trava do endereço.
-  v_valido := v_status = 'pendente' and v_expira > clock_timestamp();
+  -- Prazo e assinatura com o relógio depois das esperas: o convite pode vencer
+  -- e o trial pode acabar enquanto esta chamada espera. Academia suspensa
+  -- não convida (C6): o worker não toca no Auth.
+  v_valido := v_status = 'pendente' and v_expira > clock_timestamp()
+              and public.academia_ativa_agora(v_academia);
 
   if not coalesce(v_valido, false) then
     update public.convites_envios v
@@ -380,22 +387,29 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_reserva public.convites_envios;
-  v_status  text;
-  v_expira  timestamptz;
-  v_valido  boolean;
+  v_reserva  public.convites_envios;
+  v_academia uuid;
+  v_status   text;
+  v_expira   timestamptz;
+  v_valido   boolean;
 begin
   select v.* into v_reserva from public.convites_envios v where v.id = p_envio_id;
   if v_reserva.id is null then
     return false;
   end if;
+  -- Travas na ordem de criar_convite_interna: academia, convite, endereço.
+  -- A da academia (for share) serializa com a troca de status da assinatura.
+  select c.academia_id into v_academia from public.convites_equipe c where c.id = v_reserva.convite_id;
+  perform 1 from public.academias a where a.id = v_academia for share;
   select c.status, c.expira_em into v_status, v_expira
     from public.convites_equipe c where c.id = v_reserva.convite_id
      for share;
   perform pg_advisory_xact_lock(hashtextextended('convite_email:' || v_reserva.email, 0));
-  -- O prazo com o relógio depois das esperas: o convite pode vencer enquanto
-  -- esta chamada espera a trava do endereço.
-  v_valido := v_status = 'pendente' and v_expira > clock_timestamp();
+  -- Prazo e assinatura com o relógio depois das esperas: o convite pode vencer
+  -- e o trial pode acabar enquanto esta chamada espera. Academia suspensa
+  -- não convida (C6): o worker não toca no Auth.
+  v_valido := v_status = 'pendente' and v_expira > clock_timestamp()
+              and public.academia_ativa_agora(v_academia);
 
   if not coalesce(v_valido, false) then
     update public.convites_envios v
