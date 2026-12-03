@@ -240,15 +240,24 @@ export const PainelApp: React.FC = () => {
   // login muda (saída ou entrada em outra aba), sem sobrar convites de outro.
   if (emConvites && estado.fase !== "falha_ao_sair") {
     const logado = estado.fase === "pronto" || estado.fase === "sem_equipe";
+    // Login que abriu a tela: o aceite de um login não abre nada para outro.
+    const doLogin = usuarioAtual.current;
     return (
       <Moldura aoSair={logado ? sair : undefined}>
         {abrindoAceita ? (
           <p className="text-sm text-zinc-500" role="status">Abrindo a academia...</p>
         ) : (
           <ConvitesTela
-            key={String(usuarioAtual.current)}
-            aoIrParaPainel={() => navegar("/painel")}
+            key={String(doLogin)}
+            aoIrParaPainel={() => {
+              // A senha ou um aceite podem ter mudado as academias: relê em vez
+              // de voltar à lista de antes.
+              navegar("/painel");
+              setEstado({ fase: "carregando" });
+              void carregar();
+            }}
             aoAceitar={(academiaId) => {
+              if (usuarioAtual.current !== doLogin) return;
               setAbrindoAceita(true);
               void carregar(academiaId).finally(() => setAbrindoAceita(false));
             }}

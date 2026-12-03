@@ -548,4 +548,39 @@ describe("Painel da equipe: convites", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument());
     await waitFor(() => expect(screen.queryByRole("link", { name: /Convites \(/ })).not.toBeInTheDocument());
   });
+
+  it("Ir para o painel relê as academias em vez de voltar à lista de antes", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValueOnce([A]).mockResolvedValue([A, B]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Ir para o painel" }));
+    await waitFor(() => expect(listar).toHaveBeenCalledTimes(2));
+    expect(window.location.pathname).not.toBe("/painel/convites");
+  });
+
+  it("aceite que termina depois da troca de login em outra aba não abre a academia", async () => {
+    let avisar: (id: string | null) => void = () => {};
+    vi.spyOn(painel, "observarSessao").mockImplementation((cb) => {
+      avisar = cb;
+      cb("convidado");
+      return () => {};
+    });
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValueOnce([]).mockResolvedValue([B]);
+    vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("convidado");
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([{ ...CONVITE, academia_id: "b", academia_nome: "Academia Beta" }]);
+    let soltar: (r: convites.Resultado) => void = () => {};
+    vi.spyOn(convites, "aceitarConvite").mockImplementation(() => new Promise((r) => (soltar = r)));
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    act(() => avisar("outra-pessoa"));
+    await act(async () => soltar({ sucesso: true, sessaoRenovada: true }));
+
+    expect(window.location.pathname).toBe("/painel/convites");
+    expect(screen.queryByText("Abrindo a academia...")).not.toBeInTheDocument();
+  });
 });

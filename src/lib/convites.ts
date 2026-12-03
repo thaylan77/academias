@@ -114,10 +114,14 @@ const ESPERA_ENTRE_TENTATIVAS_MS = 1000;
 const esperar = (ms: number) => new Promise<void>((resolver) => setTimeout(resolver, ms));
 
 /**
- * Todo vínculo ativo de equipe deste login já vale para o token atual? O
- * vínculo o login sempre lê (a própria linha), mas a academia só pelo
- * tem_papel, que exige token emitido depois do marco vale_a_partir. Com
- * `academiaId`, esse vínculo também precisa aparecer (o aceite acabou de gravá-lo).
+ * Os vínculos afetados já valem para o token atual? O vínculo o login sempre
+ * lê (a própria linha), mas a academia só pelo tem_papel, que exige token
+ * emitido depois do marco vale_a_partir e uma sessão aceita pelo vínculo.
+ * - Com `academiaId` (aceite): só o vínculo dessa academia. Outro vínculo
+ *   pode, de propósito, não valer nesta sessão (aceito em outra sessão mais
+ *   nova), e renovar não muda isso.
+ * - Sem `academiaId` (senha): todos os vínculos de equipe, porque a prova
+ *   derruba as outras sessões e move o marco de todos para esta.
  */
 async function vinculosValendo(academiaId?: string): Promise<boolean> {
   if (!supabase) return false;
@@ -131,7 +135,7 @@ async function vinculosValendo(academiaId?: string): Promise<boolean> {
     .eq("ativo", true);
   if (error || !data) return false;
   const daEquipe = data.filter((v) => PAPEIS_DA_EQUIPE.includes(v.papel));
-  if (academiaId && !daEquipe.some((v) => v.academia_id === academiaId)) return false;
+  if (academiaId) return daEquipe.some((v) => v.academia_id === academiaId && v.academias);
   return daEquipe.every((v) => v.academias);
 }
 

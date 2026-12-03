@@ -192,10 +192,12 @@ describe("Painel: /painel/convites", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Senha salva, mas a sua sessão ainda não foi atualizada");
     expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ir para o painel" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Atualizar a sessão" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Ir para o painel" })).toBeEnabled();
     expect(renovar).toHaveBeenCalledWith(undefined);
     expect(definir).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("status")).toHaveTextContent("Senha salva. Agora é só aceitar o convite.");

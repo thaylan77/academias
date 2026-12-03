@@ -55,6 +55,20 @@ describe("convites: renovarSessao", () => {
     expect(falso.refresh).toHaveBeenCalledTimes(4);
   });
 
+  it("no aceite, outro vínculo que não vale nesta sessão não segura a academia aceita", async () => {
+    falso.vinculos.mockReturnValue([valendo("a"), antesDoMarco("outra", "admin")]);
+    expect(await renovarSessao("a")).toBe(true);
+    expect(falso.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("depois da senha, um vínculo de equipe ainda antes do marco faz tentar de novo", async () => {
+    falso.vinculos.mockReturnValueOnce([valendo("a", "dono"), antesDoMarco("b")]).mockReturnValueOnce([valendo("a", "dono"), valendo("b")]);
+    const promessa = renovarSessao();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await promessa).toBe(true);
+    expect(falso.refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("sem academia (depois da senha), confere todos os vínculos de equipe; aluno e totem não contam", async () => {
     falso.vinculos.mockReturnValue([valendo("a", "dono"), antesDoMarco("b", "aluno"), antesDoMarco("c", "totem")]);
     expect(await renovarSessao()).toBe(true);

@@ -52,6 +52,15 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
   const geracao = useRef(0);
   // Trava síncrona: dois cliques antes do próximo render não disparam duas ações.
   const emAndamento = useRef(false);
+  // Tela ainda montada: ação que termina depois de sair da rota ou de trocar
+  // de login (a chave remonta a tela) não abre academia nenhuma.
+  const viva = useRef(true);
+  useEffect(() => {
+    viva.current = true;
+    return () => {
+      viva.current = false;
+    };
+  }, []);
 
   // Carrega a situação da conta e os convites. Com `manterSeFalhar`, uma falha
   // não troca a tela já carregada pelo erro (recarga depois de uma ação).
@@ -151,6 +160,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
     executar(async () => {
       const res = await aceitarConvite(c.convite_id, c.academia_id);
       if (res.sucesso) {
+        if (!viva.current) return;
         if (res.sessaoRenovada) {
           aoAceitar(c.academia_id);
         } else {
@@ -216,6 +226,7 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
   const retomar = (p: Pendente) =>
     executar(async () => {
       const ok = await renovarSessao(p.tipo === "aceite" ? p.academiaId : undefined);
+      if (!viva.current) return;
       if (!ok) {
         setAviso({ linha: "pendente", tipo: "erro", texto: "Ainda não foi possível atualizar a sessão." });
         return;
@@ -320,7 +331,9 @@ export const ConvitesTela: React.FC<{ aoAceitar: (academiaId: string) => void; a
       ) : (
         <div className="mt-4">{listaDeConvites}</div>
       )}
-      <button type="button" className={`${acaoTexto} mt-10`} onClick={aoIrParaPainel}>
+      {/* Com a sessão pendente, o painel ainda não vê o que mudou: primeiro atualizar. */}
+      <button type="button" className={`${acaoTexto} mt-10`} onClick={aoIrParaPainel}
+        disabled={ocupado || pendente !== null}>
         Ir para o painel
       </button>
     </Coluna>
