@@ -314,7 +314,11 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   tomada da reserva e a chamada ao Auth não há trava possível (são duas
   requisições), então um cancelamento ou uma suspensão nesse instante não
   impede o link. Ele não dá acesso: o convite cancelado sai da lista e o
-  aceite é recusado (`convite_invalido` ou `academia_suspensa`).
+  aceite é recusado (`convite_invalido` ou `academia_suspensa`). O mesmo vale para a
+  criação da conta nova, autorizada pela conferência: um cancelamento ou
+  uma suspensão entre a conferência e a criação deixa, no pior caso, uma
+  conta não confirmada, sem senha e sem e-mail (como um cadastro
+  abandonado); a tomada da reserva, depois, impede o link.
 - A resposta sai logo depois de `criar_convite_interna`: a neutralização da
   conta, o envio e a resolução da reserva rodam depois dela
   (`EdgeRuntime.waitUntil`), para o tempo de resposta também não revelar a

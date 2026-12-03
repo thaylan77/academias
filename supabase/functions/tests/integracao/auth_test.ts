@@ -867,3 +867,56 @@ Deno.test({
     assertEquals((lista.data as unknown[]).length, 0, "o convite cancelado não aparece para aceite");
   },
 });
+
+Deno.test({
+  name: "cancelamento entre a conferência e a criação da conta: a conta fica como cadastro abandonado e o link não sai",
+  ignore: !ativo,
+  async fn() {
+    const dono = await prepararDono("prepara-cancela-dono");
+    const endereco = email("prepara-cancela");
+    const base = depsConvidar(dono.c, "http://127.0.0.1:3000");
+    let conferiu!: () => void;
+    const conferida = new Promise<void>((ok) => (conferiu = ok));
+    let soltar!: () => void;
+    const retido = new Promise<void>((ok) => (soltar = ok));
+    let linksPedidos = 0;
+    const deps = {
+      ...base,
+      async rpc(nome: string, args: Record<string, unknown>) {
+        const r = await base.rpc(nome, args);
+        if (nome === "conferir_envio_convite_interna") {
+          conferiu();
+          await retido; // o worker pausa depois da conferência, antes de criar a conta
+        }
+        return r;
+      },
+      enviarLinkMagico(e: string, r: string) {
+        linksPedidos++;
+        return base.enviarLinkMagico(e, r);
+      },
+    };
+    const emCurso = convidarMembro(
+      pedido(dono.token, { academia_id: dono.academiaId, email: endereco, papel: "professor" }),
+      deps,
+    );
+    await conferida;
+    const reserva = await dono.c.servico.from("convites_envios").select("id, convite_id").eq("email", endereco);
+    const clienteDono = createClient(url, anonKey, {
+      ...opcoes,
+      global: { headers: { Authorization: `Bearer ${dono.token}` } },
+    });
+    const cancela = await clienteDono.rpc("cancelar_convite", { p_convite_id: reserva.data![0].convite_id });
+    assertEquals(cancela.error, null, JSON.stringify(cancela.error));
+    soltar();
+    await emCurso;
+
+    const u = await usuarioPorEmail(dono.c, endereco);
+    assert(u && !u.email_confirmed_at, "a conta criada fica não confirmada (cadastro abandonado)");
+    assertEquals(linksPedidos, 0, "a tomada da reserva impede o link");
+    const depois = await dono.c.servico.from("convites_envios").select("liberado_em, tentativa_em")
+      .eq("id", reserva.data![0].id);
+    assert(depois.data![0].liberado_em !== null && depois.data![0].tentativa_em === null, "a reserva foi liberada");
+    await new Promise((ok) => setTimeout(ok, 1000));
+    assertEquals((await emailsPara(endereco)).length, 0, "nenhum e-mail saiu");
+  },
+});
