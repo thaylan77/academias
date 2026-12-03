@@ -72,10 +72,18 @@ export function recusaDefinitiva(f: ErroAuth): boolean {
 /** RPC das reservas: idempotente no banco; uma nova tentativa e, se falhar, log. */
 async function resolverReserva(deps: DepsConvidar, nome: string, envioId: string): Promise<void> {
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
-    const { error } = await deps.rpc(nome, { p_envio_id: envioId });
-    if (!error) return;
+    // Erro devolvido ou exceção (rede, worker): as duas contam como uma
+    // tentativa, e a segunda roda nos dois casos.
+    let codigo: string;
+    try {
+      const { error } = await deps.rpc(nome, { p_envio_id: envioId });
+      if (!error) return;
+      codigo = codigoDoErro(error);
+    } catch (e) {
+      codigo = e instanceof Error ? e.name : "exceção";
+    }
     if (tentativa === 2) {
-      deps.log(`convidar-membro: ${nome} falhou para a reserva ${envioId} (código ${codigoDoErro(error)})`);
+      deps.log(`convidar-membro: ${nome} falhou para a reserva ${envioId} (código ${codigo})`);
     }
   }
 }

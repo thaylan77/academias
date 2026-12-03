@@ -405,3 +405,39 @@ Deno.test("a conferência vem antes de criar a conta, e a tomada da reserva ante
   assert(n.indexOf("rpc:conferir_envio_convite_interna") < n.indexOf("criarConta"));
   assert(n.indexOf("criarConta") < n.indexOf("rpc:assumir_envio_convite_interna"));
 });
+
+Deno.test("exceção na primeira tentativa de confirmar ou liberar a reserva: a segunda roda", async () => {
+  for (
+    const [nome, link] of [["confirmar_envio_convite_interna", null], ["liberar_envio_convite_interna", {
+      status: 422,
+    }]] as const
+  ) {
+    let chamadas = 0;
+    const s = depsSimuladas({ rpc: { criar_convite_interna: criado("confirmada") }, link });
+    const original = s.deps.rpc;
+    s.deps.rpc = (n, args) => {
+      if (n === nome) {
+        chamadas++;
+        if (chamadas === 1) return Promise.reject(new TypeError("rede"));
+      }
+      return original(n, args);
+    };
+    const r = await convidarMembro(pedido(CORPO), s.deps);
+    assertEquals(r.status, 200);
+    assertEquals(chamadas, 2, `${nome}: a segunda tentativa rodou`);
+    assertEquals(s.logs.filter((l) => l.includes(nome)).length, 0, "sem log de falha: a segunda deu certo");
+    assertEquals(s.logs.filter((l) => l.includes("exceção no envio")).length, 0, "a exceção não encerrou o worker");
+  }
+});
+
+Deno.test("exceção nas duas tentativas de confirmar: log com a operação, a reserva e o código; a neutralização roda", async () => {
+  const s = depsSimuladas({ rpc: { criar_convite_interna: criado("nao_confirmada") } });
+  const original = s.deps.rpc;
+  s.deps.rpc = (n, args) =>
+    n === "confirmar_envio_convite_interna" ? Promise.reject(new TypeError("rede")) : original(n, args);
+  await convidarMembro(pedido(CORPO), s.deps);
+  assert(
+    s.logs.some((l) => l.includes("confirmar_envio_convite_interna") && l.includes(ENVIO) && l.includes("TypeError")),
+  );
+  assertEquals(s.de("rpc:neutralizar_conta_nao_confirmada_interna").length, 1);
+});
