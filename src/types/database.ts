@@ -656,6 +656,11 @@ isOneToOne: false
 "convite_papel_ativo_sessao":
 { Args: { "p_academia_id": string }; Returns: string
                            },
+"convites_pendentes_da_academia":
+{ Args: { "p_academia_id": string }; Returns: {
+              "de_quem_pode": boolean,"email": string,"expira_em": string,"id": string,"papel": string
+            }[]
+                           },
 "criar_academia":
 { Args: { "p_nome": string,"p_slug": string }; Returns: string
                            },
