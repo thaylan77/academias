@@ -24,6 +24,12 @@
     --input: 240 5.9% 90%;
     --ring: 0 84.2% 60.2%;
     --radius: 0.75rem;
+
+    /* Matrícula pública: tema claro próprio, tirado do tatame e da faixa. */
+    --algodao: 120 6% 97%;   /* #F6F7F6, o branco frio do kimono (fundo) */
+    --faixa: 216 11% 9%;     /* #15171A, a faixa preta (texto e faixa) */
+    --tatame: 208 36% 28%;   /* #2E4A62, o tatame (seleção, links, foco) */
+    --ponteira: 0 72% 42%;   /* #B91C1C, a ponteira vermelha (faixa e envio) */
   }
 
   .dark {
