@@ -78,7 +78,7 @@ export function validarSenha(senha: string, confirmacao: string): string | null 
 // emitido depois do marco vale_a_partir).
 export type Resultado =
   | { sucesso: true; sessaoRenovada: boolean }
-  | { sucesso: false; mensagem: string; hint: string | null };
+  | { sucesso: false; mensagem: string; hint: string | null; sessaoId?: string };
 
 const MSG_FALHA = "Não foi possível concluir. Verifique a conexão e tente de novo.";
 
@@ -99,7 +99,7 @@ const MENSAGEM_DO_HINT: Record<string, string> = {
   convite_exige_link: "Para aceitar, entre pelo link que chegou no seu e-mail. O login com senha não serve aqui.",
 };
 
-function falha(hint: string | null): Resultado {
+function falha(hint: string | null): Extract<Resultado, { sucesso: false }> {
   return { sucesso: false, mensagem: (hint && MENSAGEM_DO_HINT[hint]) || MSG_FALHA, hint };
 }
 
@@ -497,9 +497,16 @@ export async function enviarLinkNovo(): Promise<{ sucesso: true; email: string }
 /** Recusas do aceite que não dizem se um aceite anterior deste convite gravou. */
 export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
 
-/** O aceite deste convite, ainda sem resposta, terminou sem gravar: esquece a marca. */
-export function esquecerAceiteDe(conviteId: string) {
-  for (const m of lerAceites()) if (m.conviteId === conviteId && !m.renovar) removerSeIgual(m);
+/**
+ * O aceite deste convite, feito na sessão `sessaoId` e ainda sem resposta,
+ * terminou sem gravar: esquece só a marca dessa sessão. A recusa atrasada de
+ * uma sessão antiga não toca a marca da tentativa de uma sessão nova. Sem a
+ * sessão da tentativa, não esquece nada.
+ */
+export function esquecerAceiteDe(conviteId: string, sessaoId: string | undefined) {
+  if (!sessaoId) return;
+  const m = lerAceitePorChave(chaveDoAceite(sessaoId, conviteId));
+  if (m && !m.renovar) removerSeIgual(m);
 }
 
 export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {
@@ -516,8 +523,10 @@ export async function aceitarConvite(conviteId: string, academiaId: string): Pro
       // ja_membro podem vir de um aceite anterior já gravado (resposta
       // perdida): a marca fica até meu_convite_aceito decidir
       // (decidirRecusaDoAceite, na tela).
-      if (hint && !RECUSAS_QUE_PEDEM_CONFERENCIA.includes(hint)) esquecerAceiteDe(conviteId);
-      return falha(hint);
+      if (hint && !RECUSAS_QUE_PEDEM_CONFERENCIA.includes(hint)) esquecerAceiteDe(conviteId, sessaoId ?? undefined);
+      // A recusa leva a sessão da tentativa, para a conferência esquecer só
+      // a marca dela.
+      return sessaoId ? { ...falha(hint), sessaoId } : falha(hint);
     }
   } catch {
     return falha(null);

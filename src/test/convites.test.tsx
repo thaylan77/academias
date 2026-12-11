@@ -302,7 +302,9 @@ describe("Painel: /painel/convites", () => {
 
   it("primeiro aceite recusado com convite_invalido: confere o convite antes de esquecer a marca", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
-    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais." });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
+      sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais.", sessaoId: "s1",
+    });
     const aceito = vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(false);
     const esquecer = vi.spyOn(lib, "esquecerAceiteDe");
     montar();
@@ -310,7 +312,7 @@ describe("Painel: /painel/convites", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
     expect(await screen.findByText("Este convite não vale mais.")).toBeInTheDocument();
     expect(aceito).toHaveBeenCalledWith("c1");
-    expect(esquecer).toHaveBeenCalledWith("c1");
+    expect(esquecer).toHaveBeenCalledWith("c1", "s1");
   });
 
   it("aceite incerto (repetição também perdida): só uma resposta definitiva resolve; nenhuma leitura sozinha libera o aceite", async () => {

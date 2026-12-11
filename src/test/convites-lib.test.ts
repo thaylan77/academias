@@ -46,6 +46,7 @@ import {
   aceitePendente,
   definirSenha,
   enviarLinkNovo,
+  esquecerAceiteDe,
   meuConviteAceito,
   renovarSessao,
   senhaGravada,
@@ -443,6 +444,33 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
     });
     expect(await renovarSessao("a")).toBe(true);
     expect(marca()).toMatchObject({ conviteId: "c1", renovar: false });
+  });
+
+  it("recusa atrasada de uma sessão antiga não apaga a marca da tentativa da sessão nova", async () => {
+    let respondeAntiga!: (r: unknown) => void;
+    falso.token.valor = tokenCom({ session_id: "s0", amr: [{ method: "otp", timestamp: 1 }] });
+    falso.rpc.mockImplementationOnce(() => new Promise((r) => (respondeAntiga = r)));
+    const antiga = aceitarConvite("c1", "a");
+    await vi.waitFor(() => expect(respondeAntiga).toBeTypeOf("function"));
+
+    // Entrou de novo (sessão s1) e tenta o mesmo convite; a resposta se perde.
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: 1 }] });
+    falso.rpc.mockResolvedValueOnce({ data: null, error: { message: "rede" } });
+    expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint: null });
+
+    respondeAntiga({ data: null, error: { hint: "academia_suspensa" } });
+    expect(await antiga).toMatchObject({ sucesso: false, hint: "academia_suspensa", sessaoId: "s0" });
+    expect(await aceitePendente()).toEqual({ academiaId: "a", conviteId: "c1", incerto: true });
+    expect(marcas()).toEqual([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }]);
+  });
+
+  it("esquecerAceiteDe só remove a marca da sessão da tentativa", async () => {
+    guardar({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false });
+    esquecerAceiteDe("c1", "s0");
+    esquecerAceiteDe("c1", undefined);
+    expect(marcas()).toHaveLength(1);
+    esquecerAceiteDe("c1", "s1");
+    expect(marcas()).toEqual([]);
   });
 
   it("marca de outra sessão (entrou de novo): esquecida", async () => {

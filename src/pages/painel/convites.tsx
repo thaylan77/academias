@@ -94,7 +94,7 @@ export async function decidirRecusaDoAceite(
   const aceito = await meuConviteAceito(conviteId).catch(() => null);
   if (aceito === null) return null;
   if (aceito) return confirmarAceite(conviteId, academiaId);
-  esquecerAceiteDe(conviteId);
+  esquecerAceiteDe(conviteId, res.sessaoId);
   return res;
 }
 
