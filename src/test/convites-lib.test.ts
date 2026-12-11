@@ -185,7 +185,18 @@ describe("convites: meuConviteAceito (decide pelo id do convite)", () => {
 
 describe("convites: senha sem resposta guardada no navegador (sobrevive à recarga)", () => {
   const LINK = 1_700_000_000;
-  const CHAVE = "honorteam:senha-sem-resposta";
+  // Marca no formato antigo de uma linha só, para ler o teste: "s1" (enviada)
+  // ou "renovar:s1". No navegador, cada sessão tem a própria chave.
+  const PREFIXO = "honorteam:senha:";
+  const estado = (): string | null => {
+    const chaves = Object.keys(localStorage).filter((k) => k.startsWith(PREFIXO));
+    if (chaves.length > 1) return chaves.map((k) => (localStorage.getItem(k) === "renovar" ? "renovar:" : "") + k.slice(PREFIXO.length)).sort().join(",");
+    if (!chaves.length) return null;
+    const id = chaves[0].slice(PREFIXO.length);
+    return localStorage.getItem(chaves[0]) === "renovar" ? "renovar:" + id : id;
+  };
+  const guardarSenha = (v: string) =>
+    v.startsWith("renovar:") ? localStorage.setItem(PREFIXO + v.slice(8), "renovar") : localStorage.setItem(PREFIXO + v, "enviada");
   const recusa = (erro: string) => ({ data: null, error: { context: new Response(JSON.stringify({ erro }), { status: 400 }) } });
   beforeEach(() => {
     localStorage.clear();
@@ -199,17 +210,17 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
   it("marca a sessão antes do envio; a resposta perdida (erro sem corpo ou exceção) deixa a marca", async () => {
     let durante: string | null = null;
     falso.invoke.mockImplementation(async () => {
-      durante = localStorage.getItem(CHAVE);
+      durante = estado();
       return { data: null, error: new Error("rede") };
     });
     expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null });
     expect(durante).toBe("s1");
-    expect(localStorage.getItem(CHAVE)).toBe("s1");
+    expect(estado()).toBe("s1");
 
     localStorage.clear();
     falso.invoke.mockRejectedValue(new Error("rede"));
     await definirSenha("senha-forte-1");
-    expect(localStorage.getItem(CHAVE)).toBe("s1");
+    expect(estado()).toBe("s1");
   });
 
   it("erro_interno ou código desconhecido: pode ter gravado; a marca fica e a tela trata como resposta perdida", async () => {
@@ -217,18 +228,18 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
       localStorage.clear();
       falso.invoke.mockResolvedValue({ data: null, error: { context: new Response(JSON.stringify({ erro: codigo }), { status: 500 }) } });
       expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null });
-      expect(localStorage.getItem(CHAVE)).toBe("s1");
+      expect(estado()).toBe("s1");
     }
   });
 
   it("resposta definitiva (recusa com código ou sucesso) apaga a marca", async () => {
     falso.invoke.mockResolvedValue(recusa("senha_repetida"));
     expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: "senha_repetida" });
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(estado()).toBeNull();
 
     falso.invoke.mockResolvedValue({ data: {}, error: null });
     expect(await definirSenha("senha-forte-1")).toEqual({ sucesso: true, sessaoRenovada: true });
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(estado()).toBeNull();
   });
 
   it("senha gravada e a renovação falha: depois de recarregar, segue gravada e pendente até renovar de verdade", async () => {
@@ -239,7 +250,7 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
       const salvando = definirSenha("senha-forte-1");
       await vi.advanceTimersByTimeAsync(5000);
       expect(await salvando).toEqual({ sucesso: true, sessaoRenovada: false });
-      expect(localStorage.getItem(CHAVE)).toBe("renovar:s1");
+      expect(estado()).toBe("renovar:s1");
 
       // Recarga: a marca diz que falta renovar, sem consultar a prova.
       falso.usuario.mockClear();
@@ -250,10 +261,10 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
       falso.refresh.mockResolvedValue({ error: null });
       falso.vinculos.mockReturnValue([{ academia_id: "a", papel: "professor", academias: { id: "a" } }]);
       expect(await renovarSessao("a")).toBe(true);
-      expect(localStorage.getItem(CHAVE)).toBe("renovar:s1");
+      expect(estado()).toBe("renovar:s1");
 
       expect(await renovarSessao()).toBe(true);
-      expect(localStorage.getItem(CHAVE)).toBeNull();
+      expect(estado()).toBeNull();
       expect(await senhaSemResposta()).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -261,9 +272,9 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
   });
 
   it("renovação que confirma, mas sem a marca de renovar (senha ainda sem resposta): a marca fica", async () => {
-    localStorage.setItem(CHAVE, "s1");
+    guardarSenha("s1");
     expect(await renovarSessao()).toBe(true);
-    expect(localStorage.getItem(CHAVE)).toBe("s1");
+    expect(estado()).toBe("s1");
   });
 
   it("sem marca: nada pendente", async () => {
@@ -271,25 +282,52 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
   });
 
   it("marca desta sessão sem a prova: incerta; com a prova: gravada, e a marca passa a renovar", async () => {
-    localStorage.setItem(CHAVE, "s1");
+    guardarSenha("s1");
     expect(await senhaSemResposta()).toBe("incerta");
-    expect(localStorage.getItem(CHAVE)).toBe("s1");
+    expect(estado()).toBe("s1");
 
     falso.usuario.mockResolvedValue({ data: { user: { app_metadata: { senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 5 } } }, error: null });
     expect(await senhaSemResposta()).toBe("gravada");
-    expect(localStorage.getItem(CHAVE)).toBe("renovar:s1");
+    expect(estado()).toBe("renovar:s1");
   });
 
   it("prova que não dá para conferir (sem conexão): incerta", async () => {
-    localStorage.setItem(CHAVE, "s1");
+    guardarSenha("s1");
     falso.usuario.mockResolvedValue({ data: { user: null }, error: new Error("rede") });
     expect(await senhaSemResposta()).toBe("incerta");
   });
 
+  it("recusa atrasada de uma sessão antiga não apaga a marca da senha enviada na sessão nova", async () => {
+    let respondeAntiga!: (r: unknown) => void;
+    falso.token.valor = tokenCom({ session_id: "s0", amr: [{ method: "otp", timestamp: LINK }] });
+    falso.invoke.mockImplementationOnce(() => new Promise((r) => (respondeAntiga = r)));
+    const antiga = definirSenha("senha-forte-1");
+    await vi.waitFor(() => expect(respondeAntiga).toBeTypeOf("function"));
+
+    // Outra aba entra por um link novo (sessão s1) e envia a senha; a resposta se perde.
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: LINK }] });
+    falso.invoke.mockResolvedValueOnce({ data: null, error: new Error("rede") });
+    expect(await definirSenha("senha-forte-2")).toMatchObject({ sucesso: false, hint: null });
+
+    respondeAntiga(recusa("senha_repetida"));
+    expect(await antiga).toMatchObject({ sucesso: false, hint: "senha_repetida" });
+    // Recarga na sessão nova: a tentativa dela segue pendente.
+    expect(await senhaSemResposta()).toBe("incerta");
+    expect(estado()).toBe("s1");
+  });
+
+  it("a limpeza das marcas de outra sessão não apaga a que outra aba grava durante a espera", async () => {
+    guardarSenha("s0");
+    const conferindo = senhaSemResposta();
+    guardarSenha("s1");
+    expect(await conferindo).toBe("incerta");
+    expect(estado()).toBe("s1");
+  });
+
   it("marca de outra sessão (entrou de novo pelo link): esquecida", async () => {
-    localStorage.setItem(CHAVE, "s0");
+    guardarSenha("s0");
     expect(await senhaSemResposta()).toBeNull();
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(estado()).toBeNull();
   });
 });
 

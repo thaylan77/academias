@@ -389,8 +389,9 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   Resposta perdida (sem código): o front confere a prova desta sessão. Sem
   ela, a tentativa pode ainda chegar ao banco e sobrescrever uma senha
   nova da mesma sessão, então a sessão não grava outra senha, nem depois
-  de recarregar a página: a marca fica no navegador, presa ao
-  `session_id`, gravada antes do envio. Com a senha gravada (resposta ou
+  de recarregar a página: a marca fica no navegador, numa chave por
+  `session_id`, gravada antes do envio (a resposta atrasada de uma sessão
+  antiga só mexe na chave dela). Com a senha gravada (resposta ou
   prova), a marca passa a "falta renovar" e só sai quando a renovação
   confirma os vínculos; o painel e a tela renovam antes de abrir. Só uma
   recusa que garante que nada foi gravado apaga a marca; `erro_interno`
