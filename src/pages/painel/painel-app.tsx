@@ -19,10 +19,10 @@ import {
   usuarioDaSessao,
 } from "../../lib/painel";
 import {
-  aceitePendente,
   avisoDoLinkNovo,
   enviarLinkNovo,
   listarMeusConvites,
+  renovarSeFaltar,
   renovarSessao,
   senhaSemResposta,
 } from "../../lib/convites";
@@ -134,32 +134,18 @@ export const PainelApp: React.FC = () => {
   const estavaEmConvites = useRef(emConvites);
 
   // `alvo`: academia a abrir quando a carga terminar (a do convite recém-aceito).
-  // Antes das academias, a senha e o aceite desta sessão que ficaram pendentes
-  // (marcas no navegador, que sobrevivem à recarga): senha incerta, o painel
-  // não abre e só oferece o link novo; gravada, renova antes de ler; aceite
-  // sem resposta, repete o aceite; aceito, renova antes de ler.
+  // Antes das academias: senha desta sessão sem resposta (marca no
+  // navegador, que sobrevive à recarga), o painel não abre e só oferece o
+  // link novo. Senão, vínculo que ainda não vale para o token (aceite ou
+  // senha gravados com a renovação perdida) faz renovar antes de ler; quem
+  // diz é o banco (renovarSeFaltar).
   const carregar = useCallback((alvo?: string) => {
     const minha = ++geracao.current;
     return senhaSemResposta()
       .then(async (senha): Promise<Estado | null> => {
         if (senha === "incerta") return { fase: "sessao_pendente", incerto: true };
-        if (senha === "gravada" && !(await renovarSessao().catch(() => false))) return { fase: "sessao_pendente" };
-        // Aceite pendente da sessão: sem resposta, repetir o aceite decide
-        // (Tentar de novo); aceito, renova antes de ler.
-        // Todos os aceites pendentes da sessão (um por convite, de qualquer
-        // aba): cada renovação confirmada tira a marca daquele, e o próximo
-        // vem em seguida. O limite só protege contra uma marca que não sai.
-        for (let i = 0; i < 20; i++) {
-          const aceite = await aceitePendente();
-          if (!aceite) return null;
-          if (aceite.incerto) {
-            return { fase: "sessao_pendente", academiaId: aceite.academiaId, conviteId: aceite.conviteId, incerto: true };
-          }
-          if (!(await renovarSessao(aceite.academiaId).catch(() => false))) {
-            return { fase: "sessao_pendente", academiaId: aceite.academiaId };
-          }
-        }
-        return { fase: "sessao_pendente" };
+        await renovarSeFaltar();
+        return null;
       })
       .then(async (pendente): Promise<Estado> => {
         if (pendente) return pendente;

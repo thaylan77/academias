@@ -290,29 +290,25 @@ describe("Painel: /painel/convites", () => {
       .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
       .mockResolvedValueOnce({ sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais." });
     vi.spyOn(lib, "meuConviteAceito").mockRejectedValue(new Error("rede"));
-    const esquecer = vi.spyOn(lib, "esquecerAceiteDe");
     const { aoAceitar } = montar();
 
     fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
     expect(await screen.findByText(/A conexão caiu durante o aceite do convite de Academia Leão/)).toBeInTheDocument();
     expect(screen.queryByText("Este convite não vale mais.")).not.toBeInTheDocument();
-    expect(esquecer).not.toHaveBeenCalled();
     expect(aoAceitar).not.toHaveBeenCalled();
   });
 
-  it("primeiro aceite recusado com convite_invalido: confere o convite antes de esquecer a marca", async () => {
+  it("primeiro aceite recusado com convite_invalido: confere o convite antes de dar por recusado", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
-      sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais.", sessaoId: "s1",
+      sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais.",
     });
     const aceito = vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(false);
-    const esquecer = vi.spyOn(lib, "esquecerAceiteDe");
     montar();
 
     fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
     expect(await screen.findByText("Este convite não vale mais.")).toBeInTheDocument();
     expect(aceito).toHaveBeenCalledWith("c1");
-    expect(esquecer).toHaveBeenCalledWith("c1", "s1");
   });
 
   it("aceite incerto (repetição também perdida): só uma resposta definitiva resolve; nenhuma leitura sozinha libera o aceite", async () => {
@@ -340,7 +336,7 @@ describe("Painel: /painel/convites", () => {
     await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
     expect(aceitar).toHaveBeenCalledTimes(4);
     expect(aceito).toHaveBeenCalledWith("c1");
-    expect(confirmar).toHaveBeenCalledWith("c1", "acad-leao");
+    expect(confirmar).toHaveBeenCalledWith("acad-leao");
   });
 
   const salvar = async (senha = "senha-forte-1") => {
@@ -457,17 +453,6 @@ describe("Painel: /painel/convites", () => {
     expect(pendente).toHaveBeenCalled();
   });
 
-  it("página recarregada e a senha sem resposta foi gravada: pede só para atualizar a sessão", async () => {
-    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
-    vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("gravada");
-    const renovar = vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
-    montar();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Atualizar a sessão" }));
-    expect(await screen.findByText("Senha salva. Agora é só aceitar o convite.")).toBeInTheDocument();
-    expect(renovar).toHaveBeenCalledWith(undefined);
-  });
-
   it("carga junto com uma gravação herdada ainda a caminho não confere a senha antes de ela terminar", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     const pendente = vi.spyOn(lib, "senhaSemResposta").mockResolvedValue(null);
@@ -513,27 +498,4 @@ describe("Painel: /painel/convites", () => {
     expect(pendente).toHaveBeenCalled();
   });
 
-  it("recarregada com um aceite sem resposta: trava e oferece repetir o aceite", async () => {
-    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
-    vi.spyOn(lib, "aceitePendente").mockResolvedValue({ academiaId: "acad-leao", conviteId: "c1", incerto: true });
-    const aceitar = vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
-    const { aoAceitar } = montar();
-
-    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Ir para o painel/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
-    expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao");
-  });
-
-  it("recarregada com um aceite que falta renovar: pede para atualizar a sessão", async () => {
-    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
-    vi.spyOn(lib, "aceitePendente").mockResolvedValue({ academiaId: "acad-leao", conviteId: "c1", incerto: false });
-    const renovar = vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
-    const { aoAceitar } = montar();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Atualizar a sessão" }));
-    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
-    expect(renovar).toHaveBeenCalledWith("acad-leao");
-  });
 });

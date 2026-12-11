@@ -4,12 +4,10 @@ import {
   RECUSAS_QUE_PEDEM_CONFERENCIA,
   Resultado,
   aceitarConvite,
-  aceitePendente,
   avisoDoLinkNovo,
   confirmarAceite,
   definirSenha,
   enviarLinkNovo,
-  esquecerAceiteDe,
   listarMeusConvites,
   meuConviteAceito,
   recusarConvite,
@@ -81,9 +79,8 @@ export async function retomarAceite(conviteId: string, academiaId: string): Prom
 
 /**
  * Recusa que não diz se um aceite anterior gravou (convite_invalido,
- * ja_membro): meu_convite_aceito decide, e só então a marca do aceite muda
- * (renovar) ou some. Sem resposta da conferência: null, e a marca fica para
- * a próxima carga conferir.
+ * ja_membro): meu_convite_aceito decide. Sem resposta da conferência: null
+ * (ainda incerto).
  */
 export async function decidirRecusaDoAceite(
   conviteId: string,
@@ -93,8 +90,7 @@ export async function decidirRecusaDoAceite(
   if (res.sucesso || !res.hint || !RECUSAS_QUE_PEDEM_CONFERENCIA.includes(res.hint)) return res;
   const aceito = await meuConviteAceito(conviteId).catch(() => null);
   if (aceito === null) return null;
-  if (aceito) return confirmarAceite(conviteId, academiaId);
-  esquecerAceiteDe(conviteId, res.sessaoId);
+  if (aceito) return confirmarAceite(academiaId);
   return res;
 }
 
@@ -182,17 +178,11 @@ export const ConvitesTela: React.FC<{
         ? { fase: "pronto", definirSenha: conta.definirSenha, convites: await listarMeusConvites() }
         : { fase: "sem_sessao" };
       const conferir = conta.sessao && !herdadaCorrendo.current;
+      // Senha desta sessão sem resposta (antes de recarregar, ou em outra aba).
       const senha = conferir ? await senhaSemResposta() : null;
-      // Aceite pendente desta sessão (antes de recarregar, ou em outra aba).
-      const aceite = conferir ? await aceitePendente() : null;
       if (minha !== geracao.current) return;
       setEstado(novo);
       if (senha === "incerta") setPendente({ tipo: "senha_incerta" });
-      else if (senha === "gravada") setPendente((p) => p ?? { tipo: "senha" });
-      else if (aceite) {
-        const { academiaId, conviteId } = aceite;
-        setPendente((p) => p ?? (aceite.incerto ? { tipo: "incerto", academiaId, conviteId } : { tipo: "aceite", academiaId }));
-      }
     } catch {
       if (minha !== geracao.current) return;
       // Só mantém a tela que já estava carregada; ainda carregando (a recarga

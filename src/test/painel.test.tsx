@@ -990,56 +990,30 @@ describe("Painel da equipe: convites", () => {
     expect(listar).not.toHaveBeenCalled();
   });
 
-  it("recarregada com a senha sem resposta já gravada: renova antes de abrir; sem renovar, pede para atualizar", async () => {
-    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("gravada");
-    const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValueOnce(false).mockResolvedValue(true);
+  it("recarregada: antes de listar, renova se algum vínculo ainda não vale (o banco diz, sem marca do aceite)", async () => {
+    const ordem: string[] = [];
+    vi.spyOn(convites, "renovarSeFaltar").mockImplementation(async () => {
+      ordem.push("renovar");
+    });
+    vi.spyOn(painel, "listarMinhasAcademias").mockImplementation(async () => {
+      ordem.push("listar");
+      return [A];
+    });
     abrir("/painel/alpha");
     render(<PainelApp />);
 
-    expect(await screen.findByText(/A senha foi salva, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
-    expect(listar).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Atualizar a sessão" }));
-    await waitFor(() => expect(listar).toHaveBeenCalled());
-    expect(renovar).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(ordem).toEqual(["renovar", "listar"]));
   });
 
-  it("recarregada com um aceite sem resposta: o painel não abre antes de repetir o aceite", async () => {
+  it("senha sem resposta nesta sessão: não renova nem lista", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "aceitePendente").mockResolvedValue({ academiaId: "b", conviteId: "c1", incerto: true });
+    const renovar = vi.spyOn(convites, "renovarSeFaltar").mockResolvedValue();
+    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
     abrir("/painel/alpha");
     render(<PainelApp />);
 
-    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeInTheDocument();
-    expect(listar).not.toHaveBeenCalled();
-  });
-
-  it("recarregada com um aceite que falta renovar: renova antes de abrir; sem renovar, pede para atualizar", async () => {
-    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "aceitePendente").mockResolvedValueOnce({ academiaId: "b", conviteId: "c1", incerto: false }).mockResolvedValue(null);
-    const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValueOnce(false).mockResolvedValue(true);
-    abrir("/painel/alpha");
-    render(<PainelApp />);
-
-    expect(await screen.findByText(/O convite foi aceito, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
-    expect(listar).not.toHaveBeenCalled();
-    expect(renovar).toHaveBeenCalledWith("b");
-    fireEvent.click(screen.getByRole("button", { name: "Atualizar a sessão" }));
-    await waitFor(() => expect(listar).toHaveBeenCalled());
-  });
-
-  it("recarregada com dois aceites pendentes (duas abas): renova um e confere o outro antes de abrir", async () => {
-    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "aceitePendente")
-      .mockResolvedValueOnce({ academiaId: "b", conviteId: "c2", incerto: false })
-      .mockResolvedValue({ academiaId: "c", conviteId: "c1", incerto: true });
-    const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(true);
-    abrir("/painel/alpha");
-    render(<PainelApp />);
-
-    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
-    expect(renovar).toHaveBeenCalledWith("b");
+    expect(await screen.findByText(/Peça um link novo/)).toBeInTheDocument();
+    expect(renovar).not.toHaveBeenCalled();
     expect(listar).not.toHaveBeenCalled();
   });
 });

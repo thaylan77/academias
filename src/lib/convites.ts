@@ -78,7 +78,7 @@ export function validarSenha(senha: string, confirmacao: string): string | null 
 // emitido depois do marco vale_a_partir).
 export type Resultado =
   | { sucesso: true; sessaoRenovada: boolean }
-  | { sucesso: false; mensagem: string; hint: string | null; sessaoId?: string };
+  | { sucesso: false; mensagem: string; hint: string | null };
 
 const MSG_FALHA = "Não foi possível concluir. Verifique a conexão e tente de novo.";
 
@@ -158,22 +158,35 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
       const { error } = await supabase.auth.refreshSession();
-      if (!error && (await vinculosValendo(academiaId))) {
-        // Sem academia (renovação da senha): todos os vínculos valem, e a
-        // senha gravada não tem mais nada pendente.
-        if (!academiaId) {
-          const sessaoId = await idDaSessao().catch(() => null);
-          if (sessaoId && lerMarca(sessaoId)?.renovar) esquecerMarca(sessaoId);
-        }
-        // O aceite que esperava a renovação: o vínculo dele já vale.
-        esquecerAceitesRenovados(academiaId);
-        return true;
-      }
+      if (!error && (await vinculosValendo(academiaId))) return true;
     } catch {
       /* tenta de novo */
     }
   }
   return false;
+}
+
+/**
+ * Na carga do painel: algum vínculo de equipe ativo deste login ainda não
+ * vale para o token? Acontece quando a renovação depois de um aceite ou de
+ * uma senha não chegou (página recarregada, outra aba, conexão caída). Quem
+ * decide é o banco, sem marca no navegador: renova até 2 vezes, com 1
+ * segundo entre elas, e segue de qualquer jeito. Um vínculo que de propósito
+ * não vale nesta sessão (aceito numa sessão mais nova) não muda com a
+ * renovação, e o painel abre com os que valem.
+ */
+export async function renovarSeFaltar(): Promise<void> {
+  if (!supabase) return;
+  if (await vinculosValendo().catch(() => true)) return;
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
+    try {
+      const { error } = await supabase.auth.refreshSession();
+      if (!error && (await vinculosValendo())) return;
+    } catch {
+      /* segue com o token que tem */
+    }
+  }
 }
 
 // Resposta perdida (falha sem hint: rede, ou erro sem corpo): a gravação pode
@@ -216,64 +229,47 @@ async function idDaSessao(): Promise<string | null> {
   return typeof claims?.session_id === "string" ? claims.session_id : null;
 }
 
-// Senha da sessão ainda pendente, guardada no navegador para sobreviver à
-// recarga da página. Dois estados, sempre presos ao session_id:
-// - "enviada": sem resposta definitiva. A tentativa pode ainda chegar ao
-//   banco, e outra senha na mesma sessão poderia ser sobrescrita por ela.
-//   Gravada antes do envio.
-// - "renovar": gravada (resposta ou prova), mas o token ainda é de antes do
-//   marco dos vínculos. Sai só quando renovarSessao confirma os vínculos.
-// Uma recusa com código apaga a marca. Cada sessão tem a própria chave
-// (honorteam:senha:<sessão>), e cada tentativa só lê, grava ou remove a da
-// sessão que ela capturou: a resposta atrasada de uma sessão antiga não toca
-// a marca de uma sessão nova (outra aba, entrada por um link novo).
+// Senha enviada sem resposta definitiva, guardada no navegador para
+// sobreviver à recarga da página: a tentativa pode ainda chegar ao banco, e
+// outra senha na mesma sessão poderia ser sobrescrita por ela. Gravada antes
+// do envio; sai com a resposta definitiva (recusa com código ou sucesso) ou
+// com a prova encontrada. Cada sessão tem a própria chave
+// (honorteam:senha:<sessão>, valor "enviada:<ms>"), e cada tentativa só
+// grava ou remove a da sessão que ela capturou. Marca de outra sessão só
+// sai depois de 24 horas sem ser regravada: nenhuma tentativa fica tanto
+// tempo em trânsito. É a única marca no navegador: a renovação que falta
+// depois de uma gravação o painel descobre pelo banco (renovarSeFaltar).
 const PREFIXO_SENHA = "honorteam:senha:";
-const RENOVAR = "renovar";
-
-// Marca de outra sessão só sai depois de VIDA_DA_MARCA_MS sem ser regravada:
-// nenhuma tentativa fica tanto tempo em trânsito, e o token daquela sessão
-// já foi renovado (dura 1 hora). Antes disso, a leitura de uma sessão nunca
-// apaga a marca de outra (outra aba pode ter acabado de gravá-la).
 const VIDA_DA_MARCA_MS = 24 * 60 * 60 * 1000;
 const antiga = (em: number) => !(Date.now() - em < VIDA_DA_MARCA_MS);
-
-type Marca = { sessaoId: string; renovar: boolean; em: number };
-
-/** Valor "<enviada|renovar>:<ms>". Sem o horário, conta como antiga. */
-function lerValorDaSenha(sessaoId: string, v: string | null): Marca | null {
-  if (v === null) return null;
-  const [estado, em] = v.split(":");
-  return { sessaoId, renovar: estado === RENOVAR, em: Number(em) || 0 };
-}
-
 const chaveDaSenha = (sessaoId: string) => PREFIXO_SENHA + sessaoId;
 
-function lerMarcas(): Marca[] {
+/** Horário da marca da sessão (0 se o valor não traz um), ou null sem marca. */
+function marcaDaSenha(sessaoId: string): number | null {
   try {
-    const marcas: Marca[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k?.startsWith(PREFIXO_SENHA) || k.length === PREFIXO_SENHA.length) continue;
-      const m = lerValorDaSenha(k.slice(PREFIXO_SENHA.length), localStorage.getItem(k));
-      if (m) marcas.push(m);
-    }
-    return marcas;
-  } catch {
-    return [];
-  }
-}
-
-function lerMarca(sessaoId: string): Marca | null {
-  try {
-    return lerValorDaSenha(sessaoId, localStorage.getItem(chaveDaSenha(sessaoId)));
+    const v = localStorage.getItem(chaveDaSenha(sessaoId));
+    return v === null ? null : Number(v.split(":")[1]) || 0;
   } catch {
     return null;
   }
 }
 
-function marcar(sessaoId: string, renovar: boolean) {
+function sessoesComMarca(): string[] {
   try {
-    localStorage.setItem(chaveDaSenha(sessaoId), `${renovar ? RENOVAR : "enviada"}:${Date.now()}`);
+    const ids: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(PREFIXO_SENHA) && k.length > PREFIXO_SENHA.length) ids.push(k.slice(PREFIXO_SENHA.length));
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+function marcar(sessaoId: string) {
+  try {
+    localStorage.setItem(chaveDaSenha(sessaoId), `enviada:${Date.now()}`);
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
@@ -289,36 +285,32 @@ function esquecerMarca(sessaoId: string) {
 
 /** Remove as marcas de outras sessões já antigas (relidas na hora de remover). */
 function limparMarcasAntigas(sessaoAtual: string | null) {
-  for (const m of lerMarcas()) {
-    if (m.sessaoId === sessaoAtual) continue;
-    const atual = lerMarca(m.sessaoId);
-    if (atual && antiga(atual.em)) esquecerMarca(m.sessaoId);
+  for (const id of sessoesComMarca()) {
+    if (id === sessaoAtual) continue;
+    const em = marcaDaSenha(id);
+    if (em !== null && antiga(em)) esquecerMarca(id);
   }
 }
 
 /**
- * Uma senha desta sessão ficou sem resposta (em outra montagem da tela ou
- * antes de recarregar a página)? "incerta": a prova não apareceu (ou não deu
- * para conferir), e a sessão não pode gravar outra; "gravada": a senha está
- * gravada e falta renovar a sessão; null: nada pendente nesta sessão.
+ * Uma senha desta sessão ficou sem resposta (em outra montagem da tela, em
+ * outra aba ou antes de recarregar a página)? "incerta": a prova não
+ * apareceu (ou não deu para conferir), e a sessão não pode gravar outra;
+ * null: nada pendente (sem marca, ou a prova apareceu e a marca saiu).
  */
-export async function senhaSemResposta(): Promise<"incerta" | "gravada" | null> {
-  if (!lerMarcas().length) return null;
+export async function senhaSemResposta(): Promise<"incerta" | null> {
+  if (!sessoesComMarca().length) return null;
   const sessaoId = await idDaSessao().catch(() => undefined);
   if (sessaoId === undefined) {
     // Sem saber a sessão: qualquer marca recente segura a tela.
-    const recentes = lerMarcas().filter((m) => !antiga(m.em));
-    if (recentes.some((m) => !m.renovar)) return "incerta";
-    return recentes.length ? "gravada" : null;
+    return sessoesComMarca().some((id) => !antiga(marcaDaSenha(id) ?? 0)) ? "incerta" : null;
   }
-  // Só a chave desta sessão decide. As de outras sessões não são apagadas
+  // Só a chave desta sessão decide; as de outras sessões não são apagadas
   // aqui (outra aba pode ter acabado de gravar a dela), a não ser as antigas.
   limparMarcasAntigas(sessaoId);
-  const marca = sessaoId ? lerMarca(sessaoId) : null;
-  if (!marca) return null;
-  if (marca.renovar) return "gravada";
+  if (!sessaoId || marcaDaSenha(sessaoId) === null) return null;
   const gravada = await senhaGravada().catch(() => null);
-  return gravada ? "gravada" : "incerta";
+  return gravada ? null : "incerta";
 }
 
 /**
@@ -347,10 +339,8 @@ export async function senhaGravada(): Promise<boolean> {
     app.definir_senha !== true &&
     app.senha_redefinida_sessao === sessaoId &&
     Number(app.senha_redefinida_em) >= Math.max(...links);
-  // Com a prova, a tentativa sem resposta desta sessão já terminou; falta
-  // renovar a sessão (a marca muda, não sai).
-  const marca = lerMarca(sessaoId);
-  if (gravada && marca && !marca.renovar) marcar(sessaoId, true);
+  // Com a prova, a tentativa sem resposta desta sessão já terminou.
+  if (gravada) esquecerMarca(sessaoId);
   return gravada;
 }
 
@@ -367,131 +357,12 @@ const RECUSAS_DA_SENHA = [
   "metodo_invalido",
 ];
 
-// Aceite pendente da sessão, guardado no navegador para sobreviver à recarga:
-// "enviado" (sem resposta definitiva; repetir o aceite decide) ou "renovar"
-// (aceito, mas o token ainda é de antes do marco do vínculo). Sai com a
-// recusa definitiva ou quando a renovação confirma o vínculo da academia.
-// Uma marca por sessão e convite, cada uma na própria chave: abas da mesma
-// sessão podem aceitar convites diferentes ao mesmo tempo, e ninguém
-// regrava uma lista compartilhada. Cada operação lê, grava ou remove só a
-// chave do próprio convite, sem espera entre a leitura e a escrita.
-const PREFIXO_ACEITE = "honorteam:aceite:";
-type MarcaAceite = { sessaoId: string; conviteId: string; academiaId: string; renovar: boolean; em?: number };
-
-const chaveDoAceite = (sessaoId: string, conviteId: string) => `${PREFIXO_ACEITE}${sessaoId}:${conviteId}`;
-
-function lerAceitePorChave(chave: string): MarcaAceite | null {
-  try {
-    const m = JSON.parse(localStorage.getItem(chave) ?? "null");
-    if (typeof m?.sessaoId !== "string" || typeof m.conviteId !== "string" || typeof m.academiaId !== "string") {
-      return null;
-    }
-    if (chave !== chaveDoAceite(m.sessaoId, m.conviteId)) return null;
-    return {
-      sessaoId: m.sessaoId,
-      conviteId: m.conviteId,
-      academiaId: m.academiaId,
-      renovar: m.renovar === true,
-      em: Number(m.em) || 0,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function chavesDeAceite(): string[] {
-  try {
-    const chaves: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k?.startsWith(PREFIXO_ACEITE)) chaves.push(k);
-    }
-    return chaves;
-  } catch {
-    return [];
-  }
-}
-
-function lerAceites(): MarcaAceite[] {
-  return chavesDeAceite()
-    .map(lerAceitePorChave)
-    .filter((m): m is MarcaAceite => m !== null);
-}
-
-function removerChave(chave: string) {
-  try {
-    localStorage.removeItem(chave);
-  } catch {
-    /* nada guardado */
-  }
-}
-
-/** Grava a marca deste convite nesta sessão; as outras chaves ficam como estão. */
-function marcarAceite(m: MarcaAceite) {
-  try {
-    localStorage.setItem(chaveDoAceite(m.sessaoId, m.conviteId), JSON.stringify({ ...m, em: Date.now() }));
-  } catch {
-    /* sem armazenamento: vale só a tela aberta */
-  }
-}
-
-/**
- * Remove a marca só se ela ainda está como foi lida (`renovar` igual):
- * leitura e remoção sem espera no meio, então outra aba não muda a chave
- * entre as duas.
- */
-function removerSeIgual(m: MarcaAceite) {
-  const chave = chaveDoAceite(m.sessaoId, m.conviteId);
-  const atual = lerAceitePorChave(chave);
-  if (atual && atual.renovar === m.renovar) removerChave(chave);
-}
-
-/** Tira as marcas de aceite já gravado que a renovação confirmou. */
-function esquecerAceitesRenovados(academiaId?: string) {
-  for (const m of lerAceites()) {
-    if (m.renovar && (!academiaId || m.academiaId === academiaId)) removerSeIgual(m);
-  }
-}
-
-/**
- * Um aceite desta sessão ficou pendente (outra montagem, outra aba, ou antes
- * de recarregar)? Primeiro os incertos, depois os que só falta renovar.
- * `incerto`: sem resposta definitiva, repetir o aceite decide
- * (retomarAceite); senão, aceito e só falta renovar. Marcas de outra sessão
- * são removidas (cada uma pela própria chave): o token de uma sessão nova já
- * é de depois do marco. Quem resolve uma pendência chama de novo, até não
- * sobrar nenhuma.
- */
-export async function aceitePendente(): Promise<{ academiaId: string; conviteId: string; incerto: boolean } | null> {
-  if (!chavesDeAceite().length) return null;
-  const sessaoId = await idDaSessao().catch(() => undefined);
-  // Lida depois da espera. Só as marcas desta sessão decidem; as de outras
-  // sessões não são apagadas aqui (outra aba pode ter acabado de gravar a
-  // dela), a não ser as antigas, relidas na hora de remover.
-  let lista = lerAceites();
-  if (sessaoId !== undefined) {
-    for (const m of lista) {
-      if (m.sessaoId === sessaoId) continue;
-      const chave = chaveDoAceite(m.sessaoId, m.conviteId);
-      const atual = lerAceitePorChave(chave);
-      if (atual && antiga(atual.em ?? 0)) removerChave(chave);
-    }
-    lista = lista.filter((m) => m.sessaoId === sessaoId);
-  } else {
-    lista = lista.filter((m) => !antiga(m.em ?? 0));
-  }
-  const m = lista.find((a) => !a.renovar) ?? lista[0];
-  if (!m) return null;
-  return { academiaId: m.academiaId, conviteId: m.conviteId, incerto: !m.renovar };
-}
-
 /**
  * O aceite deste convite está gravado (resposta ou meu_convite_aceito): a
- * marca passa a "renovar" e a sessão é renovada até o vínculo valer.
+ * sessão é renovada até o vínculo valer. Se a renovação não chegar, a
+ * próxima carga do painel descobre pelo banco (renovarSeFaltar).
  */
-export async function confirmarAceite(conviteId: string, academiaId: string): Promise<Resultado> {
-  const sessaoId = await idDaSessao().catch(() => null);
-  if (sessaoId) marcarAceite({ sessaoId, conviteId, academiaId, renovar: true });
+export async function confirmarAceite(academiaId: string): Promise<Resultado> {
   return { sucesso: true, sessaoRenovada: await renovarSessao(academiaId).catch(() => false) };
 }
 
@@ -500,7 +371,7 @@ export async function definirSenha(senha: string): Promise<Resultado> {
   // Marca antes do envio: se a resposta se perder (ou a página recarregar
   // no meio), a sessão segue sem gravar outra senha.
   const sessaoId = await idDaSessao().catch(() => null);
-  if (sessaoId) marcar(sessaoId, false);
+  if (sessaoId) marcar(sessaoId);
   try {
     const { error } = await supabase.functions.invoke("concluir-senha", { body: { senha } });
     if (error) {
@@ -510,7 +381,7 @@ export async function definirSenha(senha: string): Promise<Resultado> {
       // da gravação) e código desconhecido contam como resposta perdida.
       if (hint && RECUSAS_DA_SENHA.includes(hint)) {
         // Só a marca desta tentativa (a sessão capturada antes do envio).
-        if (sessaoId && lerMarca(sessaoId)?.renovar === false) esquecerMarca(sessaoId);
+        if (sessaoId) esquecerMarca(sessaoId);
         return falha(hint);
       }
       return falha(null);
@@ -518,8 +389,8 @@ export async function definirSenha(senha: string): Promise<Resultado> {
   } catch {
     return falha(null);
   }
-  // Gravada: falta renovar, e a marca segue até a renovação confirmar.
-  if (sessaoId) marcar(sessaoId, true);
+  // Gravada: a tentativa terminou. Falta renovar (aqui, ou na próxima carga).
+  if (sessaoId) esquecerMarca(sessaoId);
   // A senha já está gravada: uma falha na renovação não a desfaz.
   return { sucesso: true, sessaoRenovada: await renovarSessao() };
 }
@@ -556,42 +427,22 @@ export async function enviarLinkNovo(): Promise<{ sucesso: true; email: string }
 /** Recusas do aceite que não dizem se um aceite anterior deste convite gravou. */
 export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
 
-/**
- * O aceite deste convite, feito na sessão `sessaoId` e ainda sem resposta,
- * terminou sem gravar: esquece só a marca dessa sessão. A recusa atrasada de
- * uma sessão antiga não toca a marca da tentativa de uma sessão nova. Sem a
- * sessão da tentativa, não esquece nada.
- */
-export function esquecerAceiteDe(conviteId: string, sessaoId: string | undefined) {
-  if (!sessaoId) return;
-  const m = lerAceitePorChave(chaveDoAceite(sessaoId, conviteId));
-  if (m && !m.renovar) removerSeIgual(m);
-}
-
 export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {
   if (!supabase) return falha(null);
-  // Marca antes do envio: se a resposta se perder (ou a página recarregar),
-  // a próxima carga repete o aceite antes de abrir o painel.
-  const sessaoId = await idDaSessao().catch(() => null);
-  if (sessaoId) marcarAceite({ sessaoId, conviteId, academiaId, renovar: false });
   try {
     const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId });
     if (error) {
       const hint = hintDoPostgrest(error);
       // Recusa do banco: a transação foi desfeita. convite_invalido e
       // ja_membro podem vir de um aceite anterior já gravado (resposta
-      // perdida): a marca fica até meu_convite_aceito decidir
-      // (decidirRecusaDoAceite, na tela).
-      if (hint && !RECUSAS_QUE_PEDEM_CONFERENCIA.includes(hint)) esquecerAceiteDe(conviteId, sessaoId ?? undefined);
-      // A recusa leva a sessão da tentativa, para a conferência esquecer só
-      // a marca dela.
-      return sessaoId ? { ...falha(hint), sessaoId } : falha(hint);
+      // perdida): meu_convite_aceito decide (decidirRecusaDoAceite, na tela).
+      return falha(hint);
     }
   } catch {
     return falha(null);
   }
   // O convite já foi consumido: uma falha na renovação não o desfaz.
-  return confirmarAceite(conviteId, academiaId);
+  return confirmarAceite(academiaId);
 }
 
 export async function recusarConvite(conviteId: string): Promise<Resultado> {
