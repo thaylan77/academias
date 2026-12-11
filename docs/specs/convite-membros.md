@@ -398,8 +398,10 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   contam como resposta perdida. O aceite segue o mesmo desenho: marca
   "enviado" antes do RPC (sem resposta, a próxima carga repete o aceite) e
   "renovar" depois de gravado, até a renovação confirmar o vínculo.
-  Há uma marca por convite (abas da mesma sessão podem aceitar convites
-  diferentes ao mesmo tempo), e o painel confere todas antes de abrir.
+  Há uma marca por sessão e convite, cada uma na própria chave do
+  navegador (abas da mesma sessão podem aceitar convites diferentes ao
+  mesmo tempo, e nenhuma regrava a marca de outra), e o painel confere
+  todas antes de abrir.
   `convite_invalido` e `ja_membro` não apagam a marca (um aceite anterior
   pode ter gravado): `meu_convite_aceito` decide antes, e sem resposta dela a
   marca fica. Vínculo aceito que a equipe desativou ou removeu antes da

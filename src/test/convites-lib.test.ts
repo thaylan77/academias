@@ -323,8 +323,13 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
 });
 
 describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)", () => {
-  const CHAVE = "honorteam:aceites-pendentes";
-  const marca = () => (JSON.parse(localStorage.getItem(CHAVE) ?? "[]") as unknown[])[0] ?? null;
+  type Marca = { sessaoId: string; conviteId: string; academiaId: string; renovar: boolean };
+  const marcas = (): Marca[] =>
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith("honorteam:aceite:"))
+      .map((k) => JSON.parse(localStorage.getItem(k) ?? "null"));
+  const marca = () => marcas()[0] ?? null;
+  const guardar = (m: Marca) => localStorage.setItem(`honorteam:aceite:${m.sessaoId}:${m.conviteId}`, JSON.stringify(m));
   const vinculoA = [{ academia_id: "a", papel: "professor", academias: { id: "a" } }];
   beforeEach(() => {
     localStorage.clear();
@@ -346,7 +351,7 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
 
     falso.rpc.mockResolvedValue({ data: null, error: { hint: "academia_suspensa" } });
     expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint: "academia_suspensa" });
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(marcas()).toEqual([]);
   });
 
   it("convite_invalido e ja_membro não apagam a marca: um aceite anterior pode ter gravado", async () => {
@@ -359,10 +364,10 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
   });
 
   it("vínculo aceito e desativado antes da renovação: a marca de renovar não prende o painel", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true }]));
+    guardar({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true });
     falso.vinculos.mockReturnValue([{ academia_id: "b", papel: "admin", academias: { id: "b" } }]);
     expect(await renovarSessao("a")).toBe(true);
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(marcas()).toEqual([]);
   });
 
   it("aceito e a renovação falha: depois de recarregar, falta renovar; a renovação da academia encerra", async () => {
@@ -379,20 +384,20 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
       expect(await renovarSessao("b")).toBe(true);
       expect(marca()).toMatchObject({ academiaId: "a", renovar: true });
       expect(await renovarSessao("a")).toBe(true);
-      expect(localStorage.getItem(CHAVE)).toBeNull();
+      expect(marcas()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("a renovação de todos os vínculos (depois da senha) também encerra o aceite que esperava renovar", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true }]));
+    guardar({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true });
     expect(await renovarSessao()).toBe(true);
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(marcas()).toEqual([]);
   });
 
   it("renovação não encerra um aceite ainda sem resposta", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }]));
+    guardar({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false });
     expect(await renovarSessao("a")).toBe(true);
     expect(marca()).toMatchObject({ renovar: false });
   });
@@ -415,15 +420,34 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
   });
 
   it("recusa definitiva de um convite só tira a marca dele", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }]));
+    guardar({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false });
     falso.rpc.mockResolvedValue({ data: null, error: { hint: "academia_suspensa" } });
     await aceitarConvite("c2", "b");
-    expect(JSON.parse(localStorage.getItem(CHAVE) ?? "[]")).toEqual([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }]);
+    expect(marcas()).toEqual([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }]);
+  });
+
+  it("limpeza das marcas de outra sessão não apaga o aceite que outra aba grava durante a espera", async () => {
+    guardar({ sessaoId: "s0", conviteId: "c1", academiaId: "a", renovar: false });
+    const conferindo = aceitePendente();
+    // Outra aba, já na sessão atual, grava o aceite enquanto esta espera a sessão.
+    guardar({ sessaoId: "s1", conviteId: "c9", academiaId: "z", renovar: false });
+    expect(await conferindo).toEqual({ academiaId: "z", conviteId: "c9", incerto: true });
+    expect(marcas()).toEqual([{ sessaoId: "s1", conviteId: "c9", academiaId: "z", renovar: false }]);
+  });
+
+  it("renovação confirmada não apaga a marca que outra aba voltou para incerta no mesmo convite", async () => {
+    guardar({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true });
+    falso.refresh.mockImplementation(async () => {
+      guardar({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false });
+      return { error: null };
+    });
+    expect(await renovarSessao("a")).toBe(true);
+    expect(marca()).toMatchObject({ conviteId: "c1", renovar: false });
   });
 
   it("marca de outra sessão (entrou de novo): esquecida", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s0", conviteId: "c1", academiaId: "a", renovar: false }]));
+    guardar({ sessaoId: "s0", conviteId: "c1", academiaId: "a", renovar: false });
     expect(await aceitePendente()).toBeNull();
-    expect(localStorage.getItem(CHAVE)).toBeNull();
+    expect(marcas()).toEqual([]);
   });
 });

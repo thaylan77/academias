@@ -327,46 +327,80 @@ const RECUSAS_DA_SENHA = [
 // "enviado" (sem resposta definitiva; repetir o aceite decide) ou "renovar"
 // (aceito, mas o token ainda é de antes do marco do vínculo). Sai com a
 // recusa definitiva ou quando a renovação confirma o vínculo da academia.
-// Uma marca por convite: abas da mesma sessão podem aceitar convites
-// diferentes ao mesmo tempo, e cada uma só mexe na marca do próprio convite.
-const CHAVE_ACEITE = "honorteam:aceites-pendentes";
+// Uma marca por sessão e convite, cada uma na própria chave: abas da mesma
+// sessão podem aceitar convites diferentes ao mesmo tempo, e ninguém
+// regrava uma lista compartilhada. Cada operação lê, grava ou remove só a
+// chave do próprio convite, sem espera entre a leitura e a escrita.
+const PREFIXO_ACEITE = "honorteam:aceite:";
 type MarcaAceite = { sessaoId: string; conviteId: string; academiaId: string; renovar: boolean };
 
-function lerAceites(): MarcaAceite[] {
+const chaveDoAceite = (sessaoId: string, conviteId: string) => `${PREFIXO_ACEITE}${sessaoId}:${conviteId}`;
+
+function lerAceitePorChave(chave: string): MarcaAceite | null {
   try {
-    const v = JSON.parse(localStorage.getItem(CHAVE_ACEITE) ?? "[]");
-    if (!Array.isArray(v)) return [];
-    return v
-      .filter((m) => typeof m?.sessaoId === "string" && typeof m.conviteId === "string" && typeof m.academiaId === "string")
-      .map((m) => ({ sessaoId: m.sessaoId, conviteId: m.conviteId, academiaId: m.academiaId, renovar: m.renovar === true }));
+    const m = JSON.parse(localStorage.getItem(chave) ?? "null");
+    if (typeof m?.sessaoId !== "string" || typeof m.conviteId !== "string" || typeof m.academiaId !== "string") {
+      return null;
+    }
+    if (chave !== chaveDoAceite(m.sessaoId, m.conviteId)) return null;
+    return { sessaoId: m.sessaoId, conviteId: m.conviteId, academiaId: m.academiaId, renovar: m.renovar === true };
+  } catch {
+    return null;
+  }
+}
+
+function chavesDeAceite(): string[] {
+  try {
+    const chaves: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(PREFIXO_ACEITE)) chaves.push(k);
+    }
+    return chaves;
   } catch {
     return [];
   }
 }
 
-function gravarAceites(lista: MarcaAceite[]) {
+function lerAceites(): MarcaAceite[] {
+  return chavesDeAceite()
+    .map(lerAceitePorChave)
+    .filter((m): m is MarcaAceite => m !== null);
+}
+
+function removerChave(chave: string) {
   try {
-    if (lista.length) localStorage.setItem(CHAVE_ACEITE, JSON.stringify(lista));
-    else localStorage.removeItem(CHAVE_ACEITE);
+    localStorage.removeItem(chave);
+  } catch {
+    /* nada guardado */
+  }
+}
+
+/** Grava a marca deste convite nesta sessão; as outras chaves ficam como estão. */
+function marcarAceite(m: MarcaAceite) {
+  try {
+    localStorage.setItem(chaveDoAceite(m.sessaoId, m.conviteId), JSON.stringify(m));
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
 }
 
-function lerAceite(conviteId: string): MarcaAceite | null {
-  return lerAceites().find((m) => m.conviteId === conviteId) ?? null;
-}
-
-/** Grava a marca deste convite; as dos outros convites ficam como estão. */
-function marcarAceite(m: MarcaAceite) {
-  gravarAceites([...lerAceites().filter((o) => o.conviteId !== m.conviteId), m]);
+/**
+ * Remove a marca só se ela ainda está como foi lida (`renovar` igual):
+ * leitura e remoção sem espera no meio, então outra aba não muda a chave
+ * entre as duas.
+ */
+function removerSeIgual(m: MarcaAceite) {
+  const chave = chaveDoAceite(m.sessaoId, m.conviteId);
+  const atual = lerAceitePorChave(chave);
+  if (atual && atual.renovar === m.renovar) removerChave(chave);
 }
 
 /** Tira as marcas de aceite já gravado que a renovação confirmou. */
 function esquecerAceitesRenovados(academiaId?: string) {
-  const lista = lerAceites();
-  const resta = lista.filter((m) => !(m.renovar && (!academiaId || m.academiaId === academiaId)));
-  if (resta.length !== lista.length) gravarAceites(resta);
+  for (const m of lerAceites()) {
+    if (m.renovar && (!academiaId || m.academiaId === academiaId)) removerSeIgual(m);
+  }
 }
 
 /**
@@ -374,17 +408,19 @@ function esquecerAceitesRenovados(academiaId?: string) {
  * de recarregar)? Primeiro os incertos, depois os que só falta renovar.
  * `incerto`: sem resposta definitiva, repetir o aceite decide
  * (retomarAceite); senão, aceito e só falta renovar. Marcas de outra sessão
- * são esquecidas: o token de uma sessão nova já é de depois do marco. Quem
- * resolve uma pendência chama de novo, até não sobrar nenhuma.
+ * são removidas (cada uma pela própria chave): o token de uma sessão nova já
+ * é de depois do marco. Quem resolve uma pendência chama de novo, até não
+ * sobrar nenhuma.
  */
 export async function aceitePendente(): Promise<{ academiaId: string; conviteId: string; incerto: boolean } | null> {
-  let lista = lerAceites();
-  if (!lista.length) return null;
+  if (!chavesDeAceite().length) return null;
   const sessaoId = await idDaSessao().catch(() => undefined);
+  // Lida depois da espera: uma marca gravada por outra aba enquanto a sessão
+  // era consultada entra na lista.
+  let lista = lerAceites();
   if (sessaoId !== undefined) {
-    const desta = lista.filter((m) => m.sessaoId === sessaoId);
-    if (desta.length !== lista.length) gravarAceites(desta);
-    lista = desta;
+    for (const m of lista) if (m.sessaoId !== sessaoId) removerChave(chaveDoAceite(m.sessaoId, m.conviteId));
+    lista = lista.filter((m) => m.sessaoId === sessaoId);
   }
   const m = lista.find((a) => !a.renovar) ?? lista[0];
   if (!m) return null;
@@ -463,8 +499,7 @@ export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
 
 /** O aceite deste convite, ainda sem resposta, terminou sem gravar: esquece a marca. */
 export function esquecerAceiteDe(conviteId: string) {
-  const m = lerAceite(conviteId);
-  if (m && !m.renovar) gravarAceites(lerAceites().filter((o) => o.conviteId !== conviteId));
+  for (const m of lerAceites()) if (m.conviteId === conviteId && !m.renovar) removerSeIgual(m);
 }
 
 export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {
