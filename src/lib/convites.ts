@@ -163,8 +163,7 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
         // senha gravada não tem mais nada pendente.
         if (!academiaId && lerMarca()?.renovar) esquecerMarca();
         // O aceite que esperava a renovação: o vínculo dele já vale.
-        const aceite = lerAceite();
-        if (aceite?.renovar && (!academiaId || aceite.academiaId === academiaId)) esquecerAceite();
+        esquecerAceitesRenovados(academiaId);
         return true;
       }
     } catch {
@@ -328,53 +327,67 @@ const RECUSAS_DA_SENHA = [
 // "enviado" (sem resposta definitiva; repetir o aceite decide) ou "renovar"
 // (aceito, mas o token ainda é de antes do marco do vínculo). Sai com a
 // recusa definitiva ou quando a renovação confirma o vínculo da academia.
-const CHAVE_ACEITE = "honorteam:aceite-pendente";
+// Uma marca por convite: abas da mesma sessão podem aceitar convites
+// diferentes ao mesmo tempo, e cada uma só mexe na marca do próprio convite.
+const CHAVE_ACEITE = "honorteam:aceites-pendentes";
 type MarcaAceite = { sessaoId: string; conviteId: string; academiaId: string; renovar: boolean };
 
-function lerAceite(): MarcaAceite | null {
+function lerAceites(): MarcaAceite[] {
   try {
-    const v = localStorage.getItem(CHAVE_ACEITE);
-    if (!v) return null;
-    const m = JSON.parse(v);
-    if (typeof m?.sessaoId !== "string" || typeof m.conviteId !== "string" || typeof m.academiaId !== "string") {
-      return null;
-    }
-    return { sessaoId: m.sessaoId, conviteId: m.conviteId, academiaId: m.academiaId, renovar: m.renovar === true };
+    const v = JSON.parse(localStorage.getItem(CHAVE_ACEITE) ?? "[]");
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((m) => typeof m?.sessaoId === "string" && typeof m.conviteId === "string" && typeof m.academiaId === "string")
+      .map((m) => ({ sessaoId: m.sessaoId, conviteId: m.conviteId, academiaId: m.academiaId, renovar: m.renovar === true }));
   } catch {
-    return null;
+    return [];
   }
 }
 
-function marcarAceite(m: MarcaAceite) {
+function gravarAceites(lista: MarcaAceite[]) {
   try {
-    localStorage.setItem(CHAVE_ACEITE, JSON.stringify(m));
+    if (lista.length) localStorage.setItem(CHAVE_ACEITE, JSON.stringify(lista));
+    else localStorage.removeItem(CHAVE_ACEITE);
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
 }
 
-function esquecerAceite() {
-  try {
-    localStorage.removeItem(CHAVE_ACEITE);
-  } catch {
-    /* nada guardado */
-  }
+function lerAceite(conviteId: string): MarcaAceite | null {
+  return lerAceites().find((m) => m.conviteId === conviteId) ?? null;
+}
+
+/** Grava a marca deste convite; as dos outros convites ficam como estão. */
+function marcarAceite(m: MarcaAceite) {
+  gravarAceites([...lerAceites().filter((o) => o.conviteId !== m.conviteId), m]);
+}
+
+/** Tira as marcas de aceite já gravado que a renovação confirmou. */
+function esquecerAceitesRenovados(academiaId?: string) {
+  const lista = lerAceites();
+  const resta = lista.filter((m) => !(m.renovar && (!academiaId || m.academiaId === academiaId)));
+  if (resta.length !== lista.length) gravarAceites(resta);
 }
 
 /**
- * Um aceite desta sessão ficou pendente (outra montagem, ou antes de
- * recarregar)? `incerto`: sem resposta definitiva, repetir o aceite decide
- * (retomarAceite); senão, aceito e só falta renovar. Marca de outra sessão é
- * esquecida: o token de uma sessão nova já é de depois do marco.
+ * Um aceite desta sessão ficou pendente (outra montagem, outra aba, ou antes
+ * de recarregar)? Primeiro os incertos, depois os que só falta renovar.
+ * `incerto`: sem resposta definitiva, repetir o aceite decide
+ * (retomarAceite); senão, aceito e só falta renovar. Marcas de outra sessão
+ * são esquecidas: o token de uma sessão nova já é de depois do marco. Quem
+ * resolve uma pendência chama de novo, até não sobrar nenhuma.
  */
 export async function aceitePendente(): Promise<{ academiaId: string; conviteId: string; incerto: boolean } | null> {
-  const m = lerAceite();
-  if (!m) return null;
+  let lista = lerAceites();
+  if (!lista.length) return null;
   const sessaoId = await idDaSessao().catch(() => undefined);
-  if (sessaoId !== undefined && sessaoId !== m.sessaoId) {
-    esquecerAceite();
-    return null;
+  if (sessaoId !== undefined) {
+    const desta = lista.filter((m) => m.sessaoId === sessaoId);
+    if (desta.length !== lista.length) gravarAceites(desta);
+    lista = desta;
   }
+  const m = lista.find((a) => !a.renovar) ?? lista[0];
+  if (!m) return null;
   return { academiaId: m.academiaId, conviteId: m.conviteId, incerto: !m.renovar };
 }
 
@@ -450,8 +463,8 @@ export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
 
 /** O aceite deste convite, ainda sem resposta, terminou sem gravar: esquece a marca. */
 export function esquecerAceiteDe(conviteId: string) {
-  const m = lerAceite();
-  if (m?.conviteId === conviteId && !m.renovar) esquecerAceite();
+  const m = lerAceite(conviteId);
+  if (m && !m.renovar) gravarAceites(lerAceites().filter((o) => o.conviteId !== conviteId));
 }
 
 export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {

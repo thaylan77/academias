@@ -146,14 +146,20 @@ export const PainelApp: React.FC = () => {
         if (senha === "gravada" && !(await renovarSessao().catch(() => false))) return { fase: "sessao_pendente" };
         // Aceite pendente da sessão: sem resposta, repetir o aceite decide
         // (Tentar de novo); aceito, renova antes de ler.
-        const aceite = await aceitePendente();
-        if (aceite?.incerto) {
-          return { fase: "sessao_pendente", academiaId: aceite.academiaId, conviteId: aceite.conviteId, incerto: true };
+        // Todos os aceites pendentes da sessão (um por convite, de qualquer
+        // aba): cada renovação confirmada tira a marca daquele, e o próximo
+        // vem em seguida. O limite só protege contra uma marca que não sai.
+        for (let i = 0; i < 20; i++) {
+          const aceite = await aceitePendente();
+          if (!aceite) return null;
+          if (aceite.incerto) {
+            return { fase: "sessao_pendente", academiaId: aceite.academiaId, conviteId: aceite.conviteId, incerto: true };
+          }
+          if (!(await renovarSessao(aceite.academiaId).catch(() => false))) {
+            return { fase: "sessao_pendente", academiaId: aceite.academiaId };
+          }
         }
-        if (aceite && !(await renovarSessao(aceite.academiaId).catch(() => false))) {
-          return { fase: "sessao_pendente", academiaId: aceite.academiaId };
-        }
-        return null;
+        return { fase: "sessao_pendente" };
       })
       .then(async (pendente): Promise<Estado> => {
         if (pendente) return pendente;

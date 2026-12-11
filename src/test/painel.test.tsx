@@ -1028,4 +1028,18 @@ describe("Painel da equipe: convites", () => {
     fireEvent.click(screen.getByRole("button", { name: "Atualizar a sessão" }));
     await waitFor(() => expect(listar).toHaveBeenCalled());
   });
+
+  it("recarregada com dois aceites pendentes (duas abas): renova um e confere o outro antes de abrir", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "aceitePendente")
+      .mockResolvedValueOnce({ academiaId: "b", conviteId: "c2", incerto: false })
+      .mockResolvedValue({ academiaId: "c", conviteId: "c1", incerto: true });
+    const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(true);
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
+    expect(renovar).toHaveBeenCalledWith("b");
+    expect(listar).not.toHaveBeenCalled();
+  });
 });

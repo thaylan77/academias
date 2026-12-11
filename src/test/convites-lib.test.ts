@@ -323,8 +323,8 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
 });
 
 describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)", () => {
-  const CHAVE = "honorteam:aceite-pendente";
-  const marca = () => JSON.parse(localStorage.getItem(CHAVE) ?? "null");
+  const CHAVE = "honorteam:aceites-pendentes";
+  const marca = () => (JSON.parse(localStorage.getItem(CHAVE) ?? "[]") as unknown[])[0] ?? null;
   const vinculoA = [{ academia_id: "a", papel: "professor", academias: { id: "a" } }];
   beforeEach(() => {
     localStorage.clear();
@@ -359,7 +359,7 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
   });
 
   it("vínculo aceito e desativado antes da renovação: a marca de renovar não prende o painel", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true }));
+    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true }]));
     falso.vinculos.mockReturnValue([{ academia_id: "b", papel: "admin", academias: { id: "b" } }]);
     expect(await renovarSessao("a")).toBe(true);
     expect(localStorage.getItem(CHAVE)).toBeNull();
@@ -386,19 +386,43 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
   });
 
   it("a renovação de todos os vínculos (depois da senha) também encerra o aceite que esperava renovar", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true }));
+    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true }]));
     expect(await renovarSessao()).toBe(true);
     expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 
   it("renovação não encerra um aceite ainda sem resposta", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }));
+    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }]));
     expect(await renovarSessao("a")).toBe(true);
     expect(marca()).toMatchObject({ renovar: false });
   });
 
+  it("duas abas: o aceite de B termina e não apaga o de A, ainda sem resposta", async () => {
+    let respondeA!: (r: unknown) => void;
+    falso.rpc.mockImplementationOnce(() => new Promise((r) => (respondeA = r)));
+    const aceitandoA = aceitarConvite("c1", "a");
+    await vi.waitFor(() => expect(respondeA).toBeTypeOf("function"));
+
+    falso.rpc.mockResolvedValueOnce({ data: null, error: null });
+    falso.vinculos.mockReturnValue([...vinculoA, { academia_id: "b", papel: "admin", academias: { id: "b" } }]);
+    expect(await aceitarConvite("c2", "b")).toEqual({ sucesso: true, sessaoRenovada: true });
+    // A renovação de B confirmou B; a marca de A (sem resposta) segue.
+    expect(await aceitePendente()).toEqual({ academiaId: "a", conviteId: "c1", incerto: true });
+
+    respondeA({ data: null, error: { message: "rede" } });
+    expect(await aceitandoA).toMatchObject({ sucesso: false, hint: null });
+    expect(await aceitePendente()).toEqual({ academiaId: "a", conviteId: "c1", incerto: true });
+  });
+
+  it("recusa definitiva de um convite só tira a marca dele", async () => {
+    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }]));
+    falso.rpc.mockResolvedValue({ data: null, error: { hint: "academia_suspensa" } });
+    await aceitarConvite("c2", "b");
+    expect(JSON.parse(localStorage.getItem(CHAVE) ?? "[]")).toEqual([{ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false }]);
+  });
+
   it("marca de outra sessão (entrou de novo): esquecida", async () => {
-    localStorage.setItem(CHAVE, JSON.stringify({ sessaoId: "s0", conviteId: "c1", academiaId: "a", renovar: false }));
+    localStorage.setItem(CHAVE, JSON.stringify([{ sessaoId: "s0", conviteId: "c1", academiaId: "a", renovar: false }]));
     expect(await aceitePendente()).toBeNull();
     expect(localStorage.getItem(CHAVE)).toBeNull();
   });
