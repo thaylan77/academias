@@ -190,10 +190,10 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
   const PREFIXO = "honorteam:senha:";
   const estado = (): string | null => {
     const chaves = Object.keys(localStorage).filter((k) => k.startsWith(PREFIXO));
-    if (chaves.length > 1) return chaves.map((k) => (localStorage.getItem(k) === "renovar" ? "renovar:" : "") + k.slice(PREFIXO.length)).sort().join(",");
+    if (chaves.length > 1) return chaves.map((k) => (localStorage.getItem(k)?.startsWith("renovar") ? "renovar:" : "") + k.slice(PREFIXO.length)).sort().join(",");
     if (!chaves.length) return null;
     const id = chaves[0].slice(PREFIXO.length);
-    return localStorage.getItem(chaves[0]) === "renovar" ? "renovar:" + id : id;
+    return localStorage.getItem(chaves[0])?.startsWith("renovar") ? "renovar:" + id : id;
   };
   const guardarSenha = (v: string) =>
     v.startsWith("renovar:") ? localStorage.setItem(PREFIXO + v.slice(8), "renovar") : localStorage.setItem(PREFIXO + v, "enviada");
@@ -324,6 +324,25 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     expect(estado()).toBe("s1");
   });
 
+  it("leitura que capturou a sessão antiga não apaga a marca da sessão nova gravada durante a espera", async () => {
+    falso.token.valor = tokenCom({ session_id: "s0", amr: [{ method: "otp", timestamp: LINK }] });
+    guardarSenha("s0");
+    const conferindo = senhaSemResposta();
+    // Outra aba entra em s1 e envia a senha enquanto esta espera a sessão.
+    localStorage.setItem("honorteam:senha:s1", `enviada:${Date.now()}`);
+    await conferindo;
+    expect(localStorage.getItem("honorteam:senha:s1")).not.toBeNull();
+  });
+
+  it("marca recente de outra sessão: não decide nem é apagada; só a antiga sai", async () => {
+    localStorage.setItem("honorteam:senha:s0", `enviada:${Date.now()}`);
+    expect(await senhaSemResposta()).toBeNull();
+    expect(localStorage.getItem("honorteam:senha:s0")).not.toBeNull();
+    localStorage.setItem("honorteam:senha:s0", `enviada:${Date.now() - 25 * 60 * 60 * 1000}`);
+    expect(await senhaSemResposta()).toBeNull();
+    expect(localStorage.getItem("honorteam:senha:s0")).toBeNull();
+  });
+
   it("marca de outra sessão (entrou de novo pelo link): esquecida", async () => {
     guardarSenha("s0");
     expect(await senhaSemResposta()).toBeNull();
@@ -366,7 +385,10 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
   const marcas = (): Marca[] =>
     Object.keys(localStorage)
       .filter((k) => k.startsWith("honorteam:aceite:"))
-      .map((k) => JSON.parse(localStorage.getItem(k) ?? "null"));
+      .map((k) => {
+        const { em: _em, ...m } = JSON.parse(localStorage.getItem(k) ?? "null");
+        return m;
+      });
   const marca = () => marcas()[0] ?? null;
   const guardar = (m: Marca) => localStorage.setItem(`honorteam:aceite:${m.sessaoId}:${m.conviteId}`, JSON.stringify(m));
   const vinculoA = [{ academia_id: "a", papel: "professor", academias: { id: "a" } }];
@@ -509,6 +531,15 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
     expect(marcas()).toHaveLength(1);
     esquecerAceiteDe("c1", "s1");
     expect(marcas()).toEqual([]);
+  });
+
+  it("leitura que já capturou a sessão antiga não apaga o aceite recém-gravado da sessão nova", async () => {
+    // Esta aba ainda está na sessão s0; outra aba já entrou em s1 e gravou o aceite.
+    falso.token.valor = tokenCom({ session_id: "s0", amr: [{ method: "otp", timestamp: 1 }] });
+    const k = "honorteam:aceite:s1:c1";
+    localStorage.setItem(k, JSON.stringify({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: false, em: Date.now() }));
+    expect(await aceitePendente()).toBeNull();
+    expect(localStorage.getItem(k)).not.toBeNull();
   });
 
   it("marca de outra sessão (entrou de novo): esquecida", async () => {

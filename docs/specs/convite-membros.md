@@ -391,7 +391,9 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   nova da mesma sessão, então a sessão não grava outra senha, nem depois
   de recarregar a página: a marca fica no navegador, numa chave por
   `session_id`, gravada antes do envio (a resposta atrasada de uma sessão
-  antiga só mexe na chave dela). Com a senha gravada (resposta ou
+  antiga só mexe na chave dela). A leitura decide só pela chave da sessão
+  atual e não apaga a de outra sessão, a não ser depois de 24 horas sem ser
+  regravada (o mesmo vale para as marcas do aceite). Com a senha gravada (resposta ou
   prova), a marca passa a "falta renovar" e só sai quando a renovação
   confirma os vínculos; o painel e a tela renovam antes de abrir. Só uma
   recusa que garante que nada foi gravado apaga a marca; `erro_interno`

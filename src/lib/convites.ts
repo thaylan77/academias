@@ -230,7 +230,21 @@ async function idDaSessao(): Promise<string | null> {
 const PREFIXO_SENHA = "honorteam:senha:";
 const RENOVAR = "renovar";
 
-type Marca = { sessaoId: string; renovar: boolean };
+// Marca de outra sessão só sai depois de VIDA_DA_MARCA_MS sem ser regravada:
+// nenhuma tentativa fica tanto tempo em trânsito, e o token daquela sessão
+// já foi renovado (dura 1 hora). Antes disso, a leitura de uma sessão nunca
+// apaga a marca de outra (outra aba pode ter acabado de gravá-la).
+const VIDA_DA_MARCA_MS = 24 * 60 * 60 * 1000;
+const antiga = (em: number) => !(Date.now() - em < VIDA_DA_MARCA_MS);
+
+type Marca = { sessaoId: string; renovar: boolean; em: number };
+
+/** Valor "<enviada|renovar>:<ms>". Sem o horário, conta como antiga. */
+function lerValorDaSenha(sessaoId: string, v: string | null): Marca | null {
+  if (v === null) return null;
+  const [estado, em] = v.split(":");
+  return { sessaoId, renovar: estado === RENOVAR, em: Number(em) || 0 };
+}
 
 const chaveDaSenha = (sessaoId: string) => PREFIXO_SENHA + sessaoId;
 
@@ -240,7 +254,8 @@ function lerMarcas(): Marca[] {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (!k?.startsWith(PREFIXO_SENHA) || k.length === PREFIXO_SENHA.length) continue;
-      marcas.push({ sessaoId: k.slice(PREFIXO_SENHA.length), renovar: localStorage.getItem(k) === RENOVAR });
+      const m = lerValorDaSenha(k.slice(PREFIXO_SENHA.length), localStorage.getItem(k));
+      if (m) marcas.push(m);
     }
     return marcas;
   } catch {
@@ -250,8 +265,7 @@ function lerMarcas(): Marca[] {
 
 function lerMarca(sessaoId: string): Marca | null {
   try {
-    const v = localStorage.getItem(chaveDaSenha(sessaoId));
-    return v === null ? null : { sessaoId, renovar: v === RENOVAR };
+    return lerValorDaSenha(sessaoId, localStorage.getItem(chaveDaSenha(sessaoId)));
   } catch {
     return null;
   }
@@ -259,7 +273,7 @@ function lerMarca(sessaoId: string): Marca | null {
 
 function marcar(sessaoId: string, renovar: boolean) {
   try {
-    localStorage.setItem(chaveDaSenha(sessaoId), renovar ? RENOVAR : "enviada");
+    localStorage.setItem(chaveDaSenha(sessaoId), `${renovar ? RENOVAR : "enviada"}:${Date.now()}`);
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
@@ -273,6 +287,15 @@ function esquecerMarca(sessaoId: string) {
   }
 }
 
+/** Remove as marcas de outras sessões já antigas (relidas na hora de remover). */
+function limparMarcasAntigas(sessaoAtual: string | null) {
+  for (const m of lerMarcas()) {
+    if (m.sessaoId === sessaoAtual) continue;
+    const atual = lerMarca(m.sessaoId);
+    if (atual && antiga(atual.em)) esquecerMarca(m.sessaoId);
+  }
+}
+
 /**
  * Uma senha desta sessão ficou sem resposta (em outra montagem da tela ou
  * antes de recarregar a página)? "incerta": a prova não apareceu (ou não deu
@@ -282,18 +305,16 @@ function esquecerMarca(sessaoId: string) {
 export async function senhaSemResposta(): Promise<"incerta" | "gravada" | null> {
   if (!lerMarcas().length) return null;
   const sessaoId = await idDaSessao().catch(() => undefined);
-  // Lidas depois da espera: a marca que outra aba gravar nela entra.
-  const marcas = lerMarcas();
   if (sessaoId === undefined) {
-    // Sem saber a sessão: qualquer marca segura a tela.
-    if (marcas.some((m) => !m.renovar)) return "incerta";
-    return marcas.length ? "gravada" : null;
+    // Sem saber a sessão: qualquer marca recente segura a tela.
+    const recentes = lerMarcas().filter((m) => !antiga(m.em));
+    if (recentes.some((m) => !m.renovar)) return "incerta";
+    return recentes.length ? "gravada" : null;
   }
-  // Marcas de outra sessão: a senha gravada numa sessão nova apaga as
-  // outras, e a tentativa antiga não grava mais nada depois dela; o token da
-  // sessão nova já é de depois do marco. Cada uma sai pela própria chave.
-  for (const m of marcas) if (m.sessaoId !== sessaoId) esquecerMarca(m.sessaoId);
-  const marca = marcas.find((m) => m.sessaoId === sessaoId);
+  // Só a chave desta sessão decide. As de outras sessões não são apagadas
+  // aqui (outra aba pode ter acabado de gravar a dela), a não ser as antigas.
+  limparMarcasAntigas(sessaoId);
+  const marca = sessaoId ? lerMarca(sessaoId) : null;
   if (!marca) return null;
   if (marca.renovar) return "gravada";
   const gravada = await senhaGravada().catch(() => null);
@@ -355,7 +376,7 @@ const RECUSAS_DA_SENHA = [
 // regrava uma lista compartilhada. Cada operação lê, grava ou remove só a
 // chave do próprio convite, sem espera entre a leitura e a escrita.
 const PREFIXO_ACEITE = "honorteam:aceite:";
-type MarcaAceite = { sessaoId: string; conviteId: string; academiaId: string; renovar: boolean };
+type MarcaAceite = { sessaoId: string; conviteId: string; academiaId: string; renovar: boolean; em?: number };
 
 const chaveDoAceite = (sessaoId: string, conviteId: string) => `${PREFIXO_ACEITE}${sessaoId}:${conviteId}`;
 
@@ -366,7 +387,13 @@ function lerAceitePorChave(chave: string): MarcaAceite | null {
       return null;
     }
     if (chave !== chaveDoAceite(m.sessaoId, m.conviteId)) return null;
-    return { sessaoId: m.sessaoId, conviteId: m.conviteId, academiaId: m.academiaId, renovar: m.renovar === true };
+    return {
+      sessaoId: m.sessaoId,
+      conviteId: m.conviteId,
+      academiaId: m.academiaId,
+      renovar: m.renovar === true,
+      em: Number(m.em) || 0,
+    };
   } catch {
     return null;
   }
@@ -402,7 +429,7 @@ function removerChave(chave: string) {
 /** Grava a marca deste convite nesta sessão; as outras chaves ficam como estão. */
 function marcarAceite(m: MarcaAceite) {
   try {
-    localStorage.setItem(chaveDoAceite(m.sessaoId, m.conviteId), JSON.stringify(m));
+    localStorage.setItem(chaveDoAceite(m.sessaoId, m.conviteId), JSON.stringify({ ...m, em: Date.now() }));
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
@@ -438,12 +465,20 @@ function esquecerAceitesRenovados(academiaId?: string) {
 export async function aceitePendente(): Promise<{ academiaId: string; conviteId: string; incerto: boolean } | null> {
   if (!chavesDeAceite().length) return null;
   const sessaoId = await idDaSessao().catch(() => undefined);
-  // Lida depois da espera: uma marca gravada por outra aba enquanto a sessão
-  // era consultada entra na lista.
+  // Lida depois da espera. Só as marcas desta sessão decidem; as de outras
+  // sessões não são apagadas aqui (outra aba pode ter acabado de gravar a
+  // dela), a não ser as antigas, relidas na hora de remover.
   let lista = lerAceites();
   if (sessaoId !== undefined) {
-    for (const m of lista) if (m.sessaoId !== sessaoId) removerChave(chaveDoAceite(m.sessaoId, m.conviteId));
+    for (const m of lista) {
+      if (m.sessaoId === sessaoId) continue;
+      const chave = chaveDoAceite(m.sessaoId, m.conviteId);
+      const atual = lerAceitePorChave(chave);
+      if (atual && antiga(atual.em ?? 0)) removerChave(chave);
+    }
     lista = lista.filter((m) => m.sessaoId === sessaoId);
+  } else {
+    lista = lista.filter((m) => !antiga(m.em ?? 0));
   }
   const m = lista.find((a) => !a.renovar) ?? lista[0];
   if (!m) return null;
