@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   MeuConvite,
+  RECUSAS_QUE_PEDEM_CONFERENCIA,
   Resultado,
   aceitarConvite,
   aceitePendente,
@@ -8,6 +9,7 @@ import {
   confirmarAceite,
   definirSenha,
   enviarLinkNovo,
+  esquecerAceiteDe,
   listarMeusConvites,
   meuConviteAceito,
   recusarConvite,
@@ -74,11 +76,25 @@ export async function retomarAceite(conviteId: string, academiaId: string): Prom
   const res = await aceitarConvite(conviteId, academiaId);
   if (res.sucesso) return res;
   if (res.hint === null) return null;
-  if (res.hint === "convite_invalido" || res.hint === "ja_membro") {
-    const aceito = await meuConviteAceito(conviteId).catch(() => null);
-    if (aceito === null) return null;
-    if (aceito) return confirmarAceite(conviteId, academiaId);
-  }
+  return decidirRecusaDoAceite(conviteId, academiaId, res);
+}
+
+/**
+ * Recusa que não diz se um aceite anterior gravou (convite_invalido,
+ * ja_membro): meu_convite_aceito decide, e só então a marca do aceite muda
+ * (renovar) ou some. Sem resposta da conferência: null, e a marca fica para
+ * a próxima carga conferir.
+ */
+export async function decidirRecusaDoAceite(
+  conviteId: string,
+  academiaId: string,
+  res: Resultado
+): Promise<Resultado | null> {
+  if (res.sucesso || !res.hint || !RECUSAS_QUE_PEDEM_CONFERENCIA.includes(res.hint)) return res;
+  const aceito = await meuConviteAceito(conviteId).catch(() => null);
+  if (aceito === null) return null;
+  if (aceito) return confirmarAceite(conviteId, academiaId);
+  esquecerAceiteDe(conviteId);
   return res;
 }
 
@@ -300,9 +316,13 @@ export const ConvitesTela: React.FC<{
       await gravando(async () => {
         res = await aceitarConvite(c.convite_id, c.academia_id);
         // Resposta perdida: repete o aceite até uma resposta definitiva. Sem
-        // ela (ainda sem conexão), fica incerto.
-        if (!res.sucesso && res.hint === null) {
-          const definitiva = await retomarAceite(c.convite_id, c.academia_id);
+        // ela (ainda sem conexão), fica incerto. Recusa que pede conferência:
+        // meu_convite_aceito decide.
+        if (!res.sucesso) {
+          const definitiva =
+            res.hint === null
+              ? await retomarAceite(c.convite_id, c.academia_id)
+              : await decidirRecusaDoAceite(c.convite_id, c.academia_id, res);
           if (definitiva === null) {
             incerto = true;
             return { academiaId: c.academia_id, conviteId: c.convite_id, incerto: true };

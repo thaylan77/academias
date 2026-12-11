@@ -72,11 +72,17 @@ describe("convites: renovarSessao", () => {
   });
 
   it("academia aceita que ainda não aparece na lista não conta como renovada", async () => {
-    falso.vinculos.mockReturnValue([valendo("outra")]);
+    falso.vinculos.mockReturnValue([valendo("outra"), antesDoMarco("a")]);
     const promessa = renovarSessao("a");
     await vi.advanceTimersByTimeAsync(5000);
     expect(await promessa).toBe(false);
     expect(falso.refresh).toHaveBeenCalledTimes(4);
+  });
+
+  it("vínculo aceito desativado ou removido pela equipe: a renovação termina, sem esperar", async () => {
+    falso.vinculos.mockReturnValue([valendo("outra")]);
+    expect(await renovarSessao("a")).toBe(true);
+    expect(falso.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("no aceite, outro vínculo que não vale nesta sessão não segura a academia aceita", async () => {
@@ -340,6 +346,22 @@ describe("convites: aceite pendente guardado no navegador (sobrevive à recarga)
 
     falso.rpc.mockResolvedValue({ data: null, error: { hint: "academia_suspensa" } });
     expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint: "academia_suspensa" });
+    expect(localStorage.getItem(CHAVE)).toBeNull();
+  });
+
+  it("convite_invalido e ja_membro não apagam a marca: um aceite anterior pode ter gravado", async () => {
+    for (const hint of ["convite_invalido", "ja_membro"]) {
+      localStorage.clear();
+      falso.rpc.mockResolvedValue({ data: null, error: { hint } });
+      expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint });
+      expect(await aceitePendente()).toEqual({ academiaId: "a", conviteId: "c1", incerto: true });
+    }
+  });
+
+  it("vínculo aceito e desativado antes da renovação: a marca de renovar não prende o painel", async () => {
+    localStorage.setItem(CHAVE, JSON.stringify({ sessaoId: "s1", conviteId: "c1", academiaId: "a", renovar: true }));
+    falso.vinculos.mockReturnValue([{ academia_id: "b", papel: "admin", academias: { id: "b" } }]);
+    expect(await renovarSessao("a")).toBe(true);
     expect(localStorage.getItem(CHAVE)).toBeNull();
   });
 

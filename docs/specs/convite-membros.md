@@ -397,7 +397,12 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   (a função pode ter perdido a resposta do banco) e código desconhecido
   contam como resposta perdida. O aceite segue o mesmo desenho: marca
   "enviado" antes do RPC (sem resposta, a próxima carga repete o aceite) e
-  "renovar" depois de gravado, até a renovação confirmar o vínculo. A única saída é pedir um link novo (link
+  "renovar" depois de gravado, até a renovação confirmar o vínculo.
+  `convite_invalido` e `ja_membro` não apagam a marca (um aceite anterior
+  pode ter gravado): `meu_convite_aceito` decide antes, e sem resposta dela a
+  marca fica. Vínculo aceito que a equipe desativou ou removeu antes da
+  renovação encerra a pendência (a própria linha o login sempre lê).
+  Na senha incerta, a única saída é pedir um link novo (link
   mágico para `/painel/convites`, sem criar conta, porque o do convite é
   de uso único) e sair de todos os aparelhos (`signOut` global). Como a
   função exige a sessão viva com trava, a tentativa atrasada termina antes

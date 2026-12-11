@@ -284,6 +284,35 @@ describe("Painel: /painel/convites", () => {
     expect(aoAceitar).not.toHaveBeenCalled();
   });
 
+  it("repetição recusada e a conferência do convite falha: fica incerto, sem dar o aceite por recusado", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite")
+      .mockResolvedValueOnce({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." })
+      .mockResolvedValueOnce({ sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais." });
+    vi.spyOn(lib, "meuConviteAceito").mockRejectedValue(new Error("rede"));
+    const esquecer = vi.spyOn(lib, "esquecerAceiteDe");
+    const { aoAceitar } = montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText(/A conexão caiu durante o aceite do convite de Academia Leão/)).toBeInTheDocument();
+    expect(screen.queryByText("Este convite não vale mais.")).not.toBeInTheDocument();
+    expect(esquecer).not.toHaveBeenCalled();
+    expect(aoAceitar).not.toHaveBeenCalled();
+  });
+
+  it("primeiro aceite recusado com convite_invalido: confere o convite antes de esquecer a marca", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais." });
+    const aceito = vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(false);
+    const esquecer = vi.spyOn(lib, "esquecerAceiteDe");
+    montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText("Este convite não vale mais.")).toBeInTheDocument();
+    expect(aceito).toHaveBeenCalledWith("c1");
+    expect(esquecer).toHaveBeenCalledWith("c1");
+  });
+
   it("aceite incerto (repetição também perdida): só uma resposta definitiva resolve; nenhuma leitura sozinha libera o aceite", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir." };

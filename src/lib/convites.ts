@@ -135,7 +135,13 @@ async function vinculosValendo(academiaId?: string): Promise<boolean> {
     .eq("ativo", true);
   if (error || !data) return false;
   const daEquipe = data.filter((v) => PAPEIS_DA_EQUIPE.includes(v.papel));
-  if (academiaId) return daEquipe.some((v) => v.academia_id === academiaId && v.academias);
+  if (academiaId) {
+    // A própria linha o login sempre lê: sem vínculo ativo de equipe nesta
+    // academia, a equipe desativou ou removeu o vínculo depois do aceite.
+    // Não há o que esperar, e a renovação termina (o painel relê as outras).
+    const alvo = daEquipe.find((v) => v.academia_id === academiaId);
+    return !alvo || !!alvo.academias;
+  }
   return daEquipe.every((v) => v.academias);
 }
 
@@ -439,6 +445,15 @@ export async function enviarLinkNovo(): Promise<{ sucesso: true; email: string }
   }
 }
 
+/** Recusas do aceite que não dizem se um aceite anterior deste convite gravou. */
+export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
+
+/** O aceite deste convite, ainda sem resposta, terminou sem gravar: esquece a marca. */
+export function esquecerAceiteDe(conviteId: string) {
+  const m = lerAceite();
+  if (m?.conviteId === conviteId && !m.renovar) esquecerAceite();
+}
+
 export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {
   if (!supabase) return falha(null);
   // Marca antes do envio: se a resposta se perder (ou a página recarregar),
@@ -449,9 +464,11 @@ export async function aceitarConvite(conviteId: string, academiaId: string): Pro
     const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId });
     if (error) {
       const hint = hintDoPostgrest(error);
-      // Recusa do banco: a transação foi desfeita (o aceite feito antes, com
-      // a resposta perdida, quem decide é retomarAceite).
-      if (hint && lerAceite()?.conviteId === conviteId && !lerAceite()?.renovar) esquecerAceite();
+      // Recusa do banco: a transação foi desfeita. convite_invalido e
+      // ja_membro podem vir de um aceite anterior já gravado (resposta
+      // perdida): a marca fica até meu_convite_aceito decidir
+      // (decidirRecusaDoAceite, na tela).
+      if (hint && !RECUSAS_QUE_PEDEM_CONFERENCIA.includes(hint)) esquecerAceiteDe(conviteId);
       return falha(hint);
     }
   } catch {
