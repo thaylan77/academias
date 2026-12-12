@@ -43,8 +43,10 @@ vi.mock("../lib/supabase", () => ({
 
 import {
   aceitarConvite,
+  aceiteNaAba,
   definirSenha,
   enviarLinkNovo,
+  esquecerAceite,
   meuConviteAceito,
   renovarSeFaltar,
   renovarSessao,
@@ -324,20 +326,59 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
   });
 });
 
-describe("convites: aceite sem marca no navegador", () => {
+describe("convites: aceite a caminho guardado na aba (sessionStorage)", () => {
+  const LINK = 1_700_000_000;
+  const chave = (sessao: string, convite: string) => `honorteam:aceite-na-aba:${sessao}:${convite}`;
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: LINK }] });
     falso.rpc.mockReset();
     falso.refresh.mockReset().mockResolvedValue({ error: null });
     falso.vinculos.mockReset().mockReturnValue([valendo("a")]);
   });
 
-  it("o aceite não grava nada no navegador, com resposta ou sem", async () => {
-    falso.rpc.mockResolvedValueOnce({ data: null, error: { message: "rede" } });
-    expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint: null });
+  it("marca na aba antes da RPC (nada no localStorage); resposta perdida deixa; sucesso tira", async () => {
+    let durante: string | null = null;
+    falso.rpc.mockImplementationOnce(async () => {
+      durante = sessionStorage.getItem(chave("s1", "c1"));
+      return { data: null, error: { message: "rede" } };
+    });
+    expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint: null, sessaoId: "s1" });
+    expect(durante).toBe("a");
+    expect(await aceiteNaAba()).toEqual({ conviteId: "c1", academiaId: "a" });
+
     falso.rpc.mockResolvedValueOnce({ data: null, error: null });
     expect(await aceitarConvite("c1", "a")).toEqual({ sucesso: true, sessaoRenovada: true });
+    expect(await aceiteNaAba()).toBeNull();
     expect(localStorage.length).toBe(0);
+  });
+
+  it("recusa definitiva tira a marca; convite_invalido e ja_membro deixam para meu_convite_aceito decidir", async () => {
+    falso.rpc.mockResolvedValueOnce({ data: null, error: { hint: "academia_suspensa" } });
+    await aceitarConvite("c1", "a");
+    expect(await aceiteNaAba()).toBeNull();
+    for (const hint of ["convite_invalido", "ja_membro"]) {
+      sessionStorage.clear();
+      falso.rpc.mockResolvedValueOnce({ data: null, error: { hint } });
+      expect(await aceitarConvite("c1", "a")).toMatchObject({ hint, sessaoId: "s1" });
+      expect(await aceiteNaAba()).toEqual({ conviteId: "c1", academiaId: "a" });
+    }
+  });
+
+  it("marca de outra sessão nesta aba (saiu e entrou): esquecida", async () => {
+    sessionStorage.setItem(chave("s0", "c1"), "a");
+    expect(await aceiteNaAba()).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("esquecerAceite só tira a marca da sessão da tentativa", async () => {
+    sessionStorage.setItem(chave("s1", "c1"), "a");
+    esquecerAceite("c1", "s0");
+    esquecerAceite("c1", undefined);
+    expect(sessionStorage.length).toBe(1);
+    esquecerAceite("c1", "s1");
+    expect(sessionStorage.length).toBe(0);
   });
 });
 
@@ -366,19 +407,24 @@ describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)",
     expect(falso.refresh).toHaveBeenCalledTimes(2);
   });
 
-  it("vínculo que não vale nesta sessão de propósito: tenta 2 vezes e segue", async () => {
+  it("vínculo que não vale nesta sessão de propósito: a última renovação chega sem erro, e segue (true)", async () => {
     falso.vinculos.mockReturnValue([valendo("a"), antesDoMarco("b")]);
     const renovando = renovarSeFaltar();
     await vi.advanceTimersByTimeAsync(5000);
-    await expect(renovando).resolves.toBeUndefined();
+    await expect(renovando).resolves.toBe(true);
     expect(falso.refresh).toHaveBeenCalledTimes(2);
   });
 
-  it("refresh que falha não trava a carga", async () => {
+  it("renovação que não chega (sem conexão): false, para o painel pedir a atualização", async () => {
     falso.vinculos.mockReturnValue([antesDoMarco("b")]);
     falso.refresh.mockRejectedValue(new Error("rede"));
     const renovando = renovarSeFaltar();
     await vi.advanceTimersByTimeAsync(5000);
-    await expect(renovando).resolves.toBeUndefined();
+    await expect(renovando).resolves.toBe(false);
+
+    falso.refresh.mockReset().mockResolvedValueOnce({ error: null }).mockResolvedValue({ error: new Error("rede") });
+    const deNovo = renovarSeFaltar();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(deNovo).resolves.toBe(false);
   });
 });

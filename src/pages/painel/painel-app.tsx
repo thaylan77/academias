@@ -19,6 +19,7 @@ import {
   usuarioDaSessao,
 } from "../../lib/painel";
 import {
+  aceiteNaAba,
   avisoDoLinkNovo,
   enviarLinkNovo,
   listarMeusConvites,
@@ -144,7 +145,17 @@ export const PainelApp: React.FC = () => {
     return senhaSemResposta()
       .then(async (senha): Promise<Estado | null> => {
         if (senha === "incerta") return { fase: "sessao_pendente", incerto: true };
-        await renovarSeFaltar();
+        // Aceite desta aba sem desfecho (a página recarregou com ele a
+        // caminho): repetir o aceite decide, antes de ler as academias.
+        const aceite = await aceiteNaAba();
+        if (aceite) {
+          const fim = await concluirRenovacao({ ...aceite, incerto: true });
+          if (fim === "incerto") return { fase: "sessao_pendente", ...aceite, incerto: true };
+          if (fim === "falhou") return { fase: "sessao_pendente", academiaId: aceite.academiaId };
+        }
+        // Vínculo que ainda não vale para o token: renova antes de ler; sem
+        // conexão para renovar, pede para atualizar a sessão.
+        if (!(await renovarSeFaltar())) return { fase: "sessao_pendente" };
         return null;
       })
       .then(async (pendente): Promise<Estado> => {
@@ -436,7 +447,7 @@ export const PainelApp: React.FC = () => {
                 : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Peça um link novo: ele chega no seu e-mail, e esta sessão termina em todos os aparelhos."
               : academiaId
                 ? "O convite foi aceito, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."
-                : "A senha foi salva, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."}
+                : "A sua sessão ainda não foi atualizada depois da senha ou do convite. O painel abre depois disso."}
           </p>
           {estado.erroDoLink && <p className="mt-2 text-sm text-red-400">{estado.erroDoLink}</p>}
           {estado.tentouDeNovo && !senhaIncerta && (

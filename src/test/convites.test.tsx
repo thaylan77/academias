@@ -498,4 +498,15 @@ describe("Painel: /painel/convites", () => {
     expect(pendente).toHaveBeenCalled();
   });
 
+  it("recarregada com um aceite desta aba a caminho: trava e oferece repetir o aceite", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceiteNaAba").mockResolvedValue({ conviteId: "c1", academiaId: "acad-leao" });
+    const aceitar = vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    const { aoAceitar } = montar();
+
+    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
+    expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao");
+  });
 });

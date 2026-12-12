@@ -78,7 +78,7 @@ export function validarSenha(senha: string, confirmacao: string): string | null 
 // emitido depois do marco vale_a_partir).
 export type Resultado =
   | { sucesso: true; sessaoRenovada: boolean }
-  | { sucesso: false; mensagem: string; hint: string | null };
+  | { sucesso: false; mensagem: string; hint: string | null; sessaoId?: string };
 
 const MSG_FALHA = "Não foi possível concluir. Verifique a conexão e tente de novo.";
 
@@ -171,22 +171,78 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
  * vale para o token? Acontece quando a renovação depois de um aceite ou de
  * uma senha não chegou (página recarregada, outra aba, conexão caída). Quem
  * decide é o banco, sem marca no navegador: renova até 2 vezes, com 1
- * segundo entre elas, e segue de qualquer jeito. Um vínculo que de propósito
- * não vale nesta sessão (aceito numa sessão mais nova) não muda com a
- * renovação, e o painel abre com os que valem.
+ * segundo entre elas. Um vínculo que de propósito não vale nesta sessão
+ * (aceito numa sessão mais nova) não muda com a renovação: se a última
+ * renovação (já depois do segundo do marco) chegou sem erro, o painel abre
+ * com os que valem. false: a renovação não chegou (sem conexão), e o painel
+ * pede para atualizar a sessão antes de abrir.
  */
-export async function renovarSeFaltar(): Promise<void> {
-  if (!supabase) return;
-  if (await vinculosValendo().catch(() => true)) return;
+export async function renovarSeFaltar(): Promise<boolean> {
+  if (!supabase) return true;
+  if (await vinculosValendo().catch(() => false)) return true;
+  let renovou = false;
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
       const { error } = await supabase.auth.refreshSession();
-      if (!error && (await vinculosValendo())) return;
+      renovou = !error;
+      if (renovou && (await vinculosValendo())) return true;
     } catch {
-      /* segue com o token que tem */
+      renovou = false;
     }
   }
+  return renovou;
+}
+
+// Aceite enviado nesta aba e ainda sem desfecho, guardado no sessionStorage:
+// sobrevive à recarga, mas cada aba tem o seu, então uma aba nunca apaga o
+// aceite de outra. Chave por sessão e convite, com a academia no valor.
+// Gravado antes da RPC; sai com a resposta definitiva (sucesso, recusa, ou
+// meu_convite_aceito depois de convite_invalido/ja_membro).
+const PREFIXO_ACEITE_NA_ABA = "honorteam:aceite-na-aba:";
+const chaveDoAceite = (sessaoId: string, conviteId: string) => `${PREFIXO_ACEITE_NA_ABA}${sessaoId}:${conviteId}`;
+
+function marcarAceite(sessaoId: string, conviteId: string, academiaId: string) {
+  try {
+    sessionStorage.setItem(chaveDoAceite(sessaoId, conviteId), academiaId);
+  } catch {
+    /* sem armazenamento: vale só a tela aberta */
+  }
+}
+
+/** O aceite deste convite, enviado na sessão `sessaoId`, teve desfecho. */
+export function esquecerAceite(conviteId: string, sessaoId: string | undefined) {
+  if (!sessaoId) return;
+  try {
+    sessionStorage.removeItem(chaveDoAceite(sessaoId, conviteId));
+  } catch {
+    /* nada guardado */
+  }
+}
+
+/**
+ * Um aceite desta aba, nesta sessão, ficou sem desfecho (a página recarregou
+ * com ele a caminho, ou a resposta se perdeu)? Repetir o aceite decide
+ * (retomarAceite): a repetição espera a tentativa em andamento. Marcas de
+ * outra sessão desta aba são de uma sessão que já saiu e são esquecidas.
+ */
+export async function aceiteNaAba(): Promise<{ conviteId: string; academiaId: string } | null> {
+  let chaves: string[];
+  try {
+    chaves = Object.keys(sessionStorage).filter((k) => k.startsWith(PREFIXO_ACEITE_NA_ABA));
+  } catch {
+    return null;
+  }
+  if (!chaves.length) return null;
+  const sessaoId = await idDaSessao().catch(() => undefined);
+  if (sessaoId === undefined) return null;
+  for (const k of chaves) {
+    const [sessao, conviteId] = k.slice(PREFIXO_ACEITE_NA_ABA.length).split(":");
+    const academiaId = sessionStorage.getItem(k);
+    if (sessao === sessaoId && conviteId && academiaId) return { conviteId, academiaId };
+    if (sessao !== sessaoId) sessionStorage.removeItem(k);
+  }
+  return null;
 }
 
 // Resposta perdida (falha sem hint: rede, ou erro sem corpo): a gravação pode
@@ -429,19 +485,27 @@ export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
 
 export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {
   if (!supabase) return falha(null);
+  // Marca na aba antes do envio: se a página recarregar com o aceite a
+  // caminho (ou a resposta se perder), a próxima carga repete o aceite.
+  const sessaoId = (await idDaSessao().catch(() => null)) ?? undefined;
+  if (sessaoId) marcarAceite(sessaoId, conviteId, academiaId);
   try {
     const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId });
     if (error) {
       const hint = hintDoPostgrest(error);
       // Recusa do banco: a transação foi desfeita. convite_invalido e
       // ja_membro podem vir de um aceite anterior já gravado (resposta
-      // perdida): meu_convite_aceito decide (decidirRecusaDoAceite, na tela).
-      return falha(hint);
+      // perdida): a marca fica até meu_convite_aceito decidir
+      // (decidirRecusaDoAceite, na tela), com a sessão da tentativa.
+      if (hint && !RECUSAS_QUE_PEDEM_CONFERENCIA.includes(hint)) esquecerAceite(conviteId, sessaoId);
+      return { ...falha(hint), sessaoId };
     }
   } catch {
-    return falha(null);
+    return { ...falha(null), sessaoId };
   }
-  // O convite já foi consumido: uma falha na renovação não o desfaz.
+  // O convite já foi consumido: uma falha na renovação não o desfaz, e a
+  // renovação que faltar a carga do painel descobre pelo banco.
+  esquecerAceite(conviteId, sessaoId);
   return confirmarAceite(academiaId);
 }
 

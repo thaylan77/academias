@@ -396,18 +396,21 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   regravada. A marca sai com a resposta definitiva (sucesso, ou recusa que
   garante que nada foi gravado) ou com a prova encontrada; `erro_interno`
   (a função pode ter perdido a resposta do banco) e código desconhecido
-  contam como resposta perdida. É a única marca no navegador.
-  A renovação que falta depois de uma gravação (senha ou aceite com a
-  renovação perdida, página recarregada, outra aba) o painel descobre pelo
+  contam como resposta perdida.
+  O aceite enviado e ainda sem desfecho fica no `sessionStorage` da aba
+  (chave por sessão e convite): sobrevive à recarga, mas cada aba tem o
+  seu, e nenhuma apaga o de outra. Sai com a resposta definitiva (sucesso,
+  recusa, ou `meu_convite_aceito` depois de `convite_invalido` e
+  `ja_membro`). Na carga, o painel e a tela repetem o aceite dessa marca
+  antes de seguir (a repetição espera a tentativa em andamento).
+  A renovação que falta depois de uma gravação o painel descobre pelo
   banco: antes de listar as academias, se algum vínculo de equipe ativo
-  ainda não vale para o token, renova até 2 vezes e segue
-  (`renovarSeFaltar`). O aceite com a resposta perdida, na tela aberta,
-  repete o aceite; `convite_invalido` e `ja_membro` passam antes por
-  `meu_convite_aceito`. Depois de recarregar, o convite ainda pendente
-  aparece de novo na lista, e o já aceito vira vínculo, que a renovação da
-  carga do painel faz valer. Vínculo aceito que a equipe desativou ou
-  removeu antes da renovação encerra a espera (a própria linha o login
-  sempre lê).
+  ainda não vale para o token, renova até 2 vezes (`renovarSeFaltar`).
+  Se a última renovação chegou sem erro, abre com os vínculos que valem (um
+  vínculo aceito numa sessão mais nova não vale nesta de propósito); se não
+  chegou (sem conexão), pede para atualizar a sessão antes de abrir.
+  Vínculo aceito que a equipe desativou ou removeu antes da renovação
+  encerra a espera (a própria linha o login sempre lê).
   Na senha incerta, a única saída é pedir um link novo (link
   mágico para `/painel/convites`, sem criar conta, porque o do convite é
   de uso único) e sair de todos os aparelhos (`signOut` global). Como a
