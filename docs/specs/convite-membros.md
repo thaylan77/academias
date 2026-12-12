@@ -387,21 +387,25 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   conta em 15 minutos; a partir daí, 429 `limite_tentativas`.
   Sucesso: `{ ok: true }`, e o front renova a sessão.
   Cada envio leva uma operação (uuid gerado pelo front), gravada com a
-  prova (`app_metadata.senha_operacao`). Outra operação da mesma sessão
-  (outra aba, com outra senha) não substitui uma prova que ainda vale:
-  `senha_ja_definida`. Com a resposta perdida, a prova só dá a senha por
-  gravada se for da operação desta aba.
-  Resposta perdida (sem código): o front confere a prova desta sessão. Sem
-  ela, a tentativa pode ainda chegar ao banco e sobrescrever uma senha
-  nova da mesma sessão, então a sessão não grava outra senha, nem depois
-  de recarregar a página: a marca fica no navegador, numa chave por
-  `session_id`, gravada antes do envio (a resposta atrasada de uma sessão
-  antiga só mexe na chave dela). A leitura decide só pela chave da sessão
-  atual e não apaga a de outra sessão, a não ser depois de 24 horas sem ser
-  regravada. A marca sai com a resposta definitiva (sucesso, ou recusa que
-  garante que nada foi gravado) ou com a prova encontrada; `erro_interno`
-  (a função pode ter perdido a resposta do banco) e código desconhecido
-  contam como resposta perdida.
+  prova (`app_metadata.senha_operacao`). Uma prova da mesma sessão que
+  ainda vale (a senha atual é a comprovada) só é refeita pela operação que
+  a gravou: outra operação (outra aba, com outra senha) ou uma chamada sem
+  operação (versão anterior da função) recebe `senha_ja_definida`, sem
+  gravar. A senha atual repetida continua `senha_repetida`.
+  Resposta perdida (sem código): o front confere a prova desta sessão.
+  Prova desta operação: a senha está salva. Prova de outra operação: outra
+  aba criou a senha, e esta tentativa não grava mais (a tela avisa, como
+  em `senha_ja_definida`). Sem prova, a tentativa pode ainda chegar ao
+  banco, então a sessão não grava outra senha, nem depois de recarregar a
+  página: a marca fica no navegador, numa chave por `session_id` e
+  operação, gravada antes do envio (abas da mesma sessão e a resposta
+  atrasada de uma sessão antiga só mexem na própria chave). A leitura
+  decide só pelas chaves da sessão atual e não apaga as de outra sessão, a
+  não ser depois de 24 horas. A marca sai com a resposta definitiva
+  (sucesso, ou recusa que garante que nada foi gravado); com uma prova da
+  sessão encontrada, saem todas as da sessão (o banco recusa as outras
+  operações). `erro_interno` (a função pode ter perdido a resposta do
+  banco) e código desconhecido contam como resposta perdida.
   O aceite enviado e ainda sem desfecho fica no `sessionStorage` da aba
   (chave por sessão e convite): sobrevive à recarga, mas cada aba tem o
   seu, e nenhuma apaga o de outra. Sai com a resposta definitiva (sucesso,

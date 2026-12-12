@@ -16,6 +16,7 @@ import {
   renovarSeFaltar,
   renovarSessao,
   senhaGravada,
+  senhaResolvida,
   senhaSemResposta,
   situacaoDaConta,
   validarSenha,
@@ -114,12 +115,9 @@ export async function concluirRenovacao(
     if (!res.sucesso) return "ok";
     return res.sessaoRenovada ? "ok" : "falhou";
   }
-  // Senha incerta: nada se repete; só a prova encontrada resolve (uma leitura
-  // sem prova pode vir antes da gravação, e então só resta sair).
-  if (falta.incerto) {
-    const gravada = await senhaGravada().catch(() => null);
-    if (!gravada) return "incerto";
-  }
+  // Senha incerta: nada se repete; só uma prova da sessão resolve (uma
+  // leitura sem prova pode vir antes da gravação, e então só resta sair).
+  if (falta.incerto && !(await senhaResolvida().catch(() => false))) return "incerto";
   // Sem academia (senha, ou a carga do painel): o banco diz o que falta.
   const renovou = falta.academiaId
     ? await renovarSessao(falta.academiaId).catch(() => false)
@@ -386,17 +384,25 @@ export const ConvitesTela: React.FC<{
       let incerta = false;
       await gravando(async () => {
         res = await definirSenha(senha);
-        // Resposta perdida: só a prova desta sessão (gravada junto com a senha)
-        // confirma. Sem ela, a tentativa pode ainda chegar ao banco, e nada
-        // nesta sessão a ordena contra outra senha: não se repete nem se pede
-        // outra (senha_incerta).
-        if (!res.sucesso && res.hint === null) {
-          const gravada = await senhaGravada().catch(() => null);
-          if (!gravada) {
+        // Resposta perdida: só a prova desta operação (gravada junto com a
+        // senha) confirma. A prova de outra operação da sessão (outra aba)
+        // encerra esta como recusada. Sem prova, a tentativa pode ainda
+        // chegar ao banco, e nada nesta sessão a ordena contra outra senha:
+        // não se repete nem se pede outra (senha_incerta).
+        if (!res.sucesso && res.hint === null && res.operacao) {
+          const gravada = await senhaGravada(res.operacao).catch(() => null);
+          if (gravada === null) {
             incerta = true;
             return { incerto: true };
           }
-          res = { sucesso: true, sessaoRenovada: await renovarSessao().catch(() => false) };
+          res =
+            gravada === "desta"
+              ? { sucesso: true, sessaoRenovada: await renovarSessao().catch(() => false) }
+              : {
+                  sucesso: false,
+                  hint: "senha_ja_definida",
+                  mensagem: "A senha desta sessão já foi criada em outra aba. Use a senha criada lá.",
+                };
         }
         return res.sucesso && !res.sessaoRenovada ? {} : null;
       });
@@ -421,6 +427,13 @@ export const ConvitesTela: React.FC<{
         return;
       }
       if (tratarSemSessao(res)) return;
+      if (res.hint === "senha_ja_definida") {
+        // Outra aba desta sessão criou a senha: a conta já tem senha.
+        geracao.current++;
+        setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: false } : e));
+        setAviso({ linha: "geral", tipo: "erro", texto: res.mensagem });
+        return;
+      }
       setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
     });
 

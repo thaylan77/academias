@@ -344,26 +344,58 @@ describe("Painel: /painel/convites", () => {
     fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: senha } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
   };
-  const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir." };
+  const perdida = { sucesso: false as const, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" };
   const LINK_NOVO = { sucesso: true as const, email: "ana@a.test" };
 
-  it("senha com a resposta perdida e a prova desta sessão: dá por salva, sem repetir", async () => {
+  it("senha com a resposta perdida e a prova desta operação: dá por salva, sem repetir", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
-    vi.spyOn(lib, "senhaGravada").mockResolvedValue(true);
+    const prova = vi.spyOn(lib, "senhaGravada").mockResolvedValue("desta");
     vi.spyOn(lib, "renovarSessao").mockResolvedValue(false);
     montar();
 
     await salvar();
     expect(await screen.findByText(/Senha salva, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
     expect(definir).toHaveBeenCalledTimes(1);
+    expect(prova).toHaveBeenCalledWith("op1");
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+  });
+
+  it("senha com a resposta perdida e a prova de outra operação (outra aba criou a senha): avisa e tira o formulário", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
+    vi.spyOn(lib, "senhaGravada").mockResolvedValue("outra");
+    const renovar = vi.spyOn(lib, "renovarSessao");
+    montar();
+
+    await salvar();
+    expect(await screen.findByText("A senha desta sessão já foi criada em outra aba. Use a senha criada lá.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(screen.queryByText(/A conexão caiu ao salvar a senha/)).not.toBeInTheDocument();
+    expect(definir).toHaveBeenCalledTimes(1);
+    expect(renovar).not.toHaveBeenCalled();
+  });
+
+  it("senha_ja_definida na resposta: avisa e tira o formulário", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({
+      sucesso: false,
+      hint: "senha_ja_definida",
+      mensagem: "A senha desta sessão já foi criada em outra aba. Use a senha criada lá.",
+    });
+    const prova = vi.spyOn(lib, "senhaGravada");
+    montar();
+
+    await salvar();
+    expect(await screen.findByText("A senha desta sessão já foi criada em outra aba. Use a senha criada lá.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+    expect(prova).not.toHaveBeenCalled();
   });
 
   it("senha com a resposta perdida e sem a prova: não repete nem aceita outra senha; manda um link novo e sai de todos os aparelhos", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
-    vi.spyOn(lib, "senhaGravada").mockResolvedValue(false);
+    vi.spyOn(lib, "senhaGravada").mockResolvedValue(null);
     const link = vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue(LINK_NOVO);
     const aoSairDeTodos = vi.fn();
     render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
@@ -386,7 +418,7 @@ describe("Painel: /painel/convites", () => {
   it("link novo que não sai: mostra o erro e não sai (a sessão segue travada)", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
-    vi.spyOn(lib, "senhaGravada").mockResolvedValue(false);
+    vi.spyOn(lib, "senhaGravada").mockResolvedValue(null);
     vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "Muitos pedidos seguidos. Espere um minuto e peça o link de novo." });
     const aoSairDeTodos = vi.fn();
     render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
@@ -413,7 +445,7 @@ describe("Painel: /painel/convites", () => {
   it("senha_repetida sem resposta perdida antes é a recusa de sempre, sem consultar a prova", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: false, hint: "senha_repetida", mensagem: "Essa já é a sua senha atual. Escolha outra." });
-    const prova = vi.spyOn(lib, "senhaGravada").mockResolvedValue(true);
+    const prova = vi.spyOn(lib, "senhaGravada").mockResolvedValue("desta");
     montar();
 
     await salvar();

@@ -1,9 +1,10 @@
 -- definir_senha_comprovada_interna com a operação (docs/specs/convite-membros.md,
 -- 4.4): a prova guarda a operação que a gravou, e a operação de outra aba
--- da mesma sessão não substitui uma prova que ainda vale.
+-- da mesma sessão, ou uma chamada sem operação, não substitui uma prova
+-- que ainda vale.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(10);
+select plan(14);
 
 insert into public.academias (id, nome, slug, status) values
   ('e7f00000-0000-4000-8000-00000000000a', 'Senha por operação', 'senha-por-operacao', 'ativa');
@@ -59,14 +60,37 @@ select lives_ok($$select public.definir_senha_comprovada_interna('e7f00000-0000-
     'e7f00000-0000-4000-8000-0000000006b1', 'senha-refeita', null, 'e7f00000-0000-4000-8000-00000000cccc')$$,
   'prova que deixou de valer: a nova operação refaz a prova');
 
--- Chamada sem operação (versão anterior da função): grava e não deixa uma
--- operação antiga na prova.
+-- Chamada sem operação (versão anterior da concluir-senha) com a prova da
+-- operação C valendo: recusa, sem mexer na senha.
+select throws_ok($$select public.definir_senha_comprovada_interna('e7f00000-0000-4000-8000-0000000000b1',
+    'e7f00000-0000-4000-8000-0000000006b1', 'senha-sem-operacao')$$, 'P0001',
+  'A senha desta sessão já foi criada em outra aba. Use a senha criada lá.',
+  'sem operação, não substitui a prova de uma operação que ainda vale');
+reset role;
+select is((select (encrypted_password = extensions.crypt('senha-refeita', encrypted_password))::text
+             from auth.users where id = 'e7f00000-0000-4000-8000-0000000000b1'),
+  'true', 'a recusa sem operação mantém a senha da operação C');
+
+-- Dois envios seguidos com a assinatura antiga (prova invalidada antes por
+-- uma troca fora do fluxo): o primeiro grava, o segundo é recusado.
+update auth.users set encrypted_password = extensions.crypt('outra-de-fora', extensions.gen_salt('bf', 4))
+ where id = 'e7f00000-0000-4000-8000-0000000000b1';
+set local role service_role;
 select lives_ok($$select public.definir_senha_comprovada_interna('e7f00000-0000-4000-8000-0000000000b1',
     'e7f00000-0000-4000-8000-0000000006b1', 'senha-sem-operacao')$$,
-  'sem operação, a senha é gravada como antes');
+  'sem operação e sem prova valendo, a senha é gravada como antes');
 reset role;
 select is((select raw_app_meta_data ? 'senha_operacao' from auth.users where id = 'e7f00000-0000-4000-8000-0000000000b1'),
   false, 'sem operação, a prova não fica com a operação anterior');
+set local role service_role;
+select throws_ok($$select public.definir_senha_comprovada_interna('e7f00000-0000-4000-8000-0000000000b1',
+    'e7f00000-0000-4000-8000-0000000006b1', 'segunda-sem-operacao')$$, 'P0001',
+  'A senha desta sessão já foi criada em outra aba. Use a senha criada lá.',
+  'o segundo envio sem operação da mesma sessão é recusado');
+reset role;
+select is((select (encrypted_password = extensions.crypt('senha-sem-operacao', encrypted_password))::text
+             from auth.users where id = 'e7f00000-0000-4000-8000-0000000000b1'),
+  'true', 'fica a senha do primeiro envio sem operação');
 
 select * from finish();
 rollback;

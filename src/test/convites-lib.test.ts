@@ -129,43 +129,58 @@ const tokenCom = (claims: Record<string, unknown>) =>
 describe("convites: senhaGravada (resposta perdida da concluir-senha)", () => {
   const LINK = 1_700_000_000;
   beforeEach(() => {
+    localStorage.clear();
     falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: LINK }] });
     falso.usuario.mockReset();
   });
   const comApp = (app: Record<string, unknown>) =>
     falso.usuario.mockResolvedValue({ data: { user: { app_metadata: app } }, error: null });
 
-  it("prova desta sessão, depois do link e sem a marca: gravada", async () => {
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30 });
-    expect(await senhaGravada()).toBe(true);
+  it("prova desta sessão e desta operação, depois do link e sem a marca: desta", async () => {
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op1" });
+    expect(await senhaGravada("op1")).toBe("desta");
   });
 
-  it("sem a marca definir_senha, mas sem prova (senha_pendente): não gravada", async () => {
+  it("prova desta sessão de outra operação, ou gravada sem operação: outra", async () => {
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op2" });
+    expect(await senhaGravada("op1")).toBe("outra");
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30 });
+    expect(await senhaGravada("op1")).toBe("outra");
+  });
+
+  it("com a prova (desta ou de outra operação), a marca desta operação sai", async () => {
+    localStorage.setItem("honorteam:senha:s1:op1", String(Date.now()));
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op2" });
+    expect(await senhaGravada("op1")).toBe("outra");
+    expect(localStorage.getItem("honorteam:senha:s1:op1")).toBeNull();
+  });
+
+  it("sem a marca definir_senha, mas sem prova (senha_pendente): sem prova", async () => {
     comApp({});
-    expect(await senhaGravada()).toBe(false);
+    expect(await senhaGravada("op1")).toBeNull();
   });
 
-  it("prova de outra sessão ou de antes do link: não gravada", async () => {
-    comApp({ senha_redefinida_sessao: "s0", senha_redefinida_em: LINK + 30 });
-    expect(await senhaGravada()).toBe(false);
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK - 1 });
-    expect(await senhaGravada()).toBe(false);
+  it("prova de outra sessão ou de antes do link: sem prova", async () => {
+    comApp({ senha_redefinida_sessao: "s0", senha_redefinida_em: LINK + 30, senha_operacao: "op1" });
+    expect(await senhaGravada("op1")).toBeNull();
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK - 1, senha_operacao: "op1" });
+    expect(await senhaGravada("op1")).toBeNull();
   });
 
-  it("marca definir_senha ainda presente: não gravada", async () => {
-    comApp({ definir_senha: true, senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30 });
-    expect(await senhaGravada()).toBe(false);
+  it("marca definir_senha ainda presente: sem prova", async () => {
+    comApp({ definir_senha: true, senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op1" });
+    expect(await senhaGravada("op1")).toBeNull();
   });
 
-  it("sessão aberta sem link (senha): não gravada", async () => {
+  it("sessão aberta sem link (senha): sem prova", async () => {
     falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "password", timestamp: LINK }] });
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30 });
-    expect(await senhaGravada()).toBe(false);
+    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op1" });
+    expect(await senhaGravada("op1")).toBeNull();
   });
 
   it("falha ao consultar o Auth: erro (a tela trata como incerta)", async () => {
     falso.usuario.mockResolvedValue({ data: { user: null }, error: new Error("rede") });
-    await expect(senhaGravada()).rejects.toThrow("rede");
+    await expect(senhaGravada("op1")).rejects.toThrow("rede");
   });
 });
 
@@ -221,14 +236,23 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
 
 describe("convites: senha sem resposta guardada no navegador (sobrevive à recarga)", () => {
   const LINK = 1_700_000_000;
-  const chave = (sessao: string) => `honorteam:senha:${sessao}`;
-  const marca = (sessao: string) => localStorage.getItem(chave(sessao));
+  const chave = (sessao: string, op: string) => `honorteam:senha:${sessao}:${op}`;
+  const por = (sessao: string, op: string, em = Date.now()) => localStorage.setItem(chave(sessao, op), String(em));
+  /** As operações com marca na sessão. */
+  const marcas = (sessao: string) =>
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith(`honorteam:senha:${sessao}:`))
+      .map((k) => k.split(":")[3]);
   const recusa = (erro: string) => ({ data: null, error: { context: new Response(JSON.stringify({ erro }), { status: 400 }) } });
   const naSessao = (sessao: string) => {
     falso.token.valor = tokenCom({ session_id: sessao, amr: [{ method: "otp", timestamp: LINK }] });
   };
-  const comProva = (sessao: string) =>
-    falso.usuario.mockResolvedValue({ data: { user: { app_metadata: { senha_redefinida_sessao: sessao, senha_redefinida_em: LINK + 5 } } }, error: null });
+  const comProva = (sessao: string, operacao?: string) =>
+    falso.usuario.mockResolvedValue({
+      data: { user: { app_metadata: { senha_redefinida_sessao: sessao, senha_redefinida_em: LINK + 5, senha_operacao: operacao } } },
+      error: null,
+    });
+  const corpoDe = (chamada: unknown[]) => (chamada[1] as { body: { operacao: string } }).body;
   beforeEach(() => {
     localStorage.clear();
     naSessao("s1");
@@ -238,59 +262,67 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     falso.vinculos.mockReset().mockReturnValue([]);
   });
 
-  it("marca a sessão antes do envio; a resposta perdida (erro sem corpo ou exceção) deixa a marca", async () => {
-    let durante: string | null = null;
+  it("marca a sessão e a operação antes do envio; a resposta perdida (erro sem corpo ou exceção) deixa a marca", async () => {
+    let durante: string[] = [];
     falso.invoke.mockImplementation(async () => {
-      durante = marca("s1");
+      durante = marcas("s1");
       return { data: null, error: new Error("rede") };
     });
-    expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null });
-    expect(durante).toMatch(/^enviada:[0-9]+:[0-9a-f-]{36}$/);
-    expect(marca("s1")).not.toBeNull();
+    const res = await definirSenha("senha-forte-1");
+    expect(res).toMatchObject({ sucesso: false, hint: null });
+    const op = corpoDe(falso.invoke.mock.calls[0]).operacao;
+    expect(op).toMatch(/^[0-9a-f-]{36}$/);
+    expect(durante).toEqual([op]);
+    expect(res).toMatchObject({ operacao: op });
+    expect(Number(localStorage.getItem(chave("s1", op)))).toBeGreaterThan(0);
 
     localStorage.clear();
     falso.invoke.mockRejectedValue(new Error("rede"));
-    await definirSenha("senha-forte-1");
-    expect(marca("s1")).not.toBeNull();
+    expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null, operacao: expect.any(String) });
+    expect(marcas("s1")).toHaveLength(1);
   });
 
-  it("cada envio leva a sua operação no corpo e na marca", async () => {
-    const corpos: { operacao?: string }[] = [];
-    falso.invoke.mockImplementation(async (_nome: string, { body }: { body: { operacao?: string } }) => {
-      corpos.push(body);
-      return { data: null, error: new Error("rede") };
-    });
+  it("cada envio tem a sua operação e a sua marca: um não sobrescreve o outro", async () => {
+    falso.invoke.mockResolvedValue({ data: null, error: new Error("rede") });
     await definirSenha("senha-forte-1");
-    expect(marca("s1")?.split(":")[2]).toBe(corpos[0].operacao);
     await definirSenha("senha-forte-2");
-    expect(corpos[1].operacao).not.toBe(corpos[0].operacao);
+    const [a, b] = falso.invoke.mock.calls.map((c) => corpoDe(c).operacao);
+    expect(a).not.toBe(b);
+    expect(marcas("s1").sort()).toEqual([a, b].sort());
   });
 
-  it("duas abas, senhas diferentes: a prova de outra operação não dá esta senha por gravada", async () => {
-    localStorage.setItem(chave("s1"), `enviada:${Date.now()}:op-desta-aba`);
-    falso.usuario.mockResolvedValue({
-      data: { user: { app_metadata: { senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 5, senha_operacao: "op-da-outra-aba" } } },
-      error: null,
-    });
-    expect(await senhaSemResposta()).toBe("incerta");
-    expect(marca("s1")).not.toBeNull();
+  it("duas abas: a vencedora recebe sucesso, a perdedora perde a resposta e não dá a sua senha por gravada", async () => {
+    const respostas: ((r: unknown) => void)[] = [];
+    falso.invoke.mockImplementation(() => new Promise((r) => respostas.push(r)));
+    const abaA = definirSenha("senha-da-aba-a");
+    await vi.waitFor(() => expect(respostas).toHaveLength(1));
+    const abaB = definirSenha("senha-da-aba-b");
+    await vi.waitFor(() => expect(respostas).toHaveLength(2));
+    const [opA, opB] = falso.invoke.mock.calls.map((c) => corpoDe(c).operacao);
 
-    falso.usuario.mockResolvedValue({
-      data: { user: { app_metadata: { senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 5, senha_operacao: "op-desta-aba" } } },
-      error: null,
-    });
-    expect(await senhaSemResposta()).toBeNull();
-    expect(marca("s1")).toBeNull();
+    // A grava e recebe o sucesso: só a marca de A sai.
+    respostas[0]({ data: {}, error: null });
+    expect(await abaA).toMatchObject({ sucesso: true });
+    expect(marcas("s1")).toEqual([opB]);
+
+    // B perde a resposta; a prova é da operação de A.
+    respostas[1]({ data: null, error: new Error("rede") });
+    const resB = await abaB;
+    expect(resB).toMatchObject({ sucesso: false, hint: null, operacao: opB });
+    comProva("s1", opA);
+    expect(await senhaGravada(opB)).toBe("outra");
+    expect(marcas("s1")).toEqual([]);
   });
 
   it("senha_ja_definida (outra aba já criou a senha desta sessão): recusa definitiva, com a mensagem", async () => {
+    por("s1", "op-de-outra-aba");
     falso.invoke.mockResolvedValue(recusa("senha_ja_definida"));
     expect(await definirSenha("senha-forte-1")).toMatchObject({
       sucesso: false,
       hint: "senha_ja_definida",
       mensagem: "A senha desta sessão já foi criada em outra aba. Use a senha criada lá.",
     });
-    expect(marca("s1")).toBeNull();
+    expect(marcas("s1")).toEqual(["op-de-outra-aba"]);
   });
 
   it("erro_interno ou código desconhecido: pode ter gravado; a marca fica", async () => {
@@ -298,18 +330,18 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
       localStorage.clear();
       falso.invoke.mockResolvedValue({ data: null, error: { context: new Response(JSON.stringify({ erro: codigo }), { status: 500 }) } });
       expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null });
-      expect(marca("s1")).not.toBeNull();
+      expect(marcas("s1")).toHaveLength(1);
     }
   });
 
   it("resposta definitiva (recusa com código ou sucesso) apaga a marca", async () => {
     falso.invoke.mockResolvedValue(recusa("senha_repetida"));
     expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: "senha_repetida" });
-    expect(marca("s1")).toBeNull();
+    expect(marcas("s1")).toEqual([]);
 
     falso.invoke.mockResolvedValue({ data: {}, error: null });
     expect(await definirSenha("senha-forte-1")).toEqual({ sucesso: true, sessaoRenovada: true });
-    expect(marca("s1")).toBeNull();
+    expect(marcas("s1")).toEqual([]);
   });
 
   it("sem marca: nada pendente, sem consultar a prova", async () => {
@@ -317,18 +349,20 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     expect(falso.usuario).not.toHaveBeenCalled();
   });
 
-  it("marca desta sessão sem a prova: incerta; com a prova: nada pendente, e a marca sai", async () => {
-    localStorage.setItem(chave("s1"), `enviada:${Date.now()}`);
+  it("marcas desta sessão sem a prova: incerta; com uma prova da sessão (de qualquer operação): nada pendente, e todas saem", async () => {
+    por("s1", "op1");
+    por("s1", "op2");
     expect(await senhaSemResposta()).toBe("incerta");
-    expect(marca("s1")).not.toBeNull();
+    expect(marcas("s1")).toHaveLength(2);
 
-    comProva("s1");
+    // O banco recusa as outras operações enquanto a prova de op2 vale.
+    comProva("s1", "op2");
     expect(await senhaSemResposta()).toBeNull();
-    expect(marca("s1")).toBeNull();
+    expect(marcas("s1")).toEqual([]);
   });
 
   it("prova que não dá para conferir (sem conexão): incerta", async () => {
-    localStorage.setItem(chave("s1"), `enviada:${Date.now()}`);
+    por("s1", "op1");
     falso.usuario.mockResolvedValue({ data: { user: null }, error: new Error("rede") });
     expect(await senhaSemResposta()).toBe("incerta");
   });
@@ -348,25 +382,25 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     respondeAntiga(recusa("senha_repetida"));
     expect(await antiga).toMatchObject({ sucesso: false, hint: "senha_repetida" });
     expect(await senhaSemResposta()).toBe("incerta");
-    expect(marca("s1")).not.toBeNull();
+    expect(marcas("s1")).toHaveLength(1);
   });
 
   it("leitura que capturou a sessão antiga não apaga a marca da sessão nova gravada durante a espera", async () => {
     naSessao("s0");
-    localStorage.setItem(chave("s0"), "enviada:0");
+    por("s0", "op0", 0);
     const conferindo = senhaSemResposta();
-    localStorage.setItem(chave("s1"), `enviada:${Date.now()}`);
+    por("s1", "op1");
     await conferindo;
-    expect(marca("s1")).not.toBeNull();
+    expect(marcas("s1")).toEqual(["op1"]);
   });
 
   it("marca recente de outra sessão não decide nem é apagada; a de mais de 24 horas sai", async () => {
-    localStorage.setItem(chave("s0"), `enviada:${Date.now()}`);
+    por("s0", "op0");
     expect(await senhaSemResposta()).toBeNull();
-    expect(marca("s0")).not.toBeNull();
-    localStorage.setItem(chave("s0"), `enviada:${Date.now() - 25 * 60 * 60 * 1000}`);
+    expect(marcas("s0")).toEqual(["op0"]);
+    por("s0", "op0", Date.now() - 25 * 60 * 60 * 1000);
     expect(await senhaSemResposta()).toBeNull();
-    expect(marca("s0")).toBeNull();
+    expect(marcas("s0")).toEqual([]);
   });
 });
 

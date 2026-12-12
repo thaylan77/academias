@@ -872,8 +872,9 @@ describe("Painel da equipe: convites", () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
-    const definir = vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
-    const prova = vi.spyOn(convites, "senhaGravada").mockResolvedValue(false);
+    const definir = vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
+    vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
+    const prova = vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(true);
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
     vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
@@ -905,8 +906,9 @@ describe("Painel da equipe: convites", () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
-    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
-    vi.spyOn(convites, "senhaGravada").mockResolvedValue(false);
+    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
+    vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
+    vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
     vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     abrir("/painel/convites");
@@ -927,8 +929,9 @@ describe("Painel da equipe: convites", () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
-    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
-    vi.spyOn(convites, "senhaGravada").mockResolvedValue(false);
+    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
+    vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
+    vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "Não foi possível enviar o link. Verifique a conexão e tente de novo." });
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
     abrir("/painel/convites");
@@ -950,8 +953,9 @@ describe("Painel da equipe: convites", () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
-    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir." });
-    vi.spyOn(convites, "senhaGravada").mockResolvedValue(false);
+    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
+    vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
+    vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     abrir("/painel/convites");

@@ -3,8 +3,9 @@
 -- (app_metadata.senha_operacao). Com a resposta perdida, o front só dá a
 -- senha por gravada se a prova for da sua operação: duas abas da mesma
 -- sessão com senhas diferentes não confundem uma a outra (revisão do Codex,
--- PR 103). Sob a trava da conta, a operação de outra aba da mesma sessão
--- não substitui uma prova que ainda vale (hint senha_ja_definida).
+-- PR 103). Sob a trava da conta, uma prova da mesma sessão que ainda vale
+-- só é refeita pela operação que a gravou: outra operação, ou uma chamada
+-- sem operação, recebe o hint senha_ja_definida.
 --
 -- A versão de 4 parâmetros sai; a de 5 aceita a chamada antiga (p_operacao
 -- null, sem guardar operação).
@@ -23,6 +24,7 @@ declare
   v_atual text;
   v_aal   text;
   v_meta  jsonb;
+  v_outra_prova boolean;
 begin
   if p_senha is null or length(p_senha) < 8 or octet_length(p_senha) > 72 then
     raise exception 'A senha precisa ter de 8 a 72 caracteres.'
@@ -67,19 +69,16 @@ begin
       using hint = 'convite_invalido';
   end if;
 
-  -- Outra operação desta mesma sessão (outra aba, com outra senha) já gravou
-  -- a senha, e a prova dela continua valendo (a senha atual é a comprovada):
-  -- uma segunda senha diferente a substituiria sem a outra aba saber. A
-  -- mesma operação, ou uma prova que deixou de valer (senha trocada fora do
-  -- fluxo), segue.
-  if p_operacao is not null
-     and v_meta ? 'senha_operacao'
-     and v_meta ->> 'senha_operacao' <> p_operacao::text
-     and v_meta ->> 'senha_redefinida_sessao' = p_sessao::text
-     and v_meta ->> 'senha_comprovada' = md5(coalesce(v_atual, '')) then
-    raise exception 'A senha desta sessão já foi criada em outra aba. Use a senha criada lá.'
-      using hint = 'senha_ja_definida';
-  end if;
+  -- Uma prova desta mesma sessão que ainda vale (a senha atual é a
+  -- comprovada) só é refeita pela operação que a gravou. Outra operação
+  -- (outra aba, com outra senha) ou uma chamada sem operação (a versão
+  -- anterior da concluir-senha) a substituiria sem a aba que a gravou saber.
+  -- Conferida antes da senha repetida, que reescreve v_atual, e recusada
+  -- depois dela: a senha atual continua com o hint senha_repetida.
+  v_outra_prova := v_meta ->> 'senha_redefinida_sessao' = p_sessao::text
+                   and v_meta ->> 'senha_comprovada' = md5(coalesce(v_atual, ''))
+                   and not coalesce(p_operacao is not null
+                                    and v_meta ->> 'senha_operacao' = p_operacao::text, false);
 
   -- A senha nova não pode ser a atual: quem já a conhecia (a conta pode ter
   -- sido criada com a confirmação de e-mail desligada) entraria de novo.
@@ -97,6 +96,11 @@ begin
       raise exception 'Escolha uma senha diferente da atual.'
         using hint = 'senha_repetida';
     end if;
+  end if;
+
+  if coalesce(v_outra_prova, false) then
+    raise exception 'A senha desta sessão já foi criada em outra aba. Use a senha criada lá.'
+      using hint = 'senha_ja_definida';
   end if;
 
   -- Custo 10, o mesmo do Auth (o padrão do gen_salt('bf') é 6).

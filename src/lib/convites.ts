@@ -78,7 +78,7 @@ export function validarSenha(senha: string, confirmacao: string): string | null 
 // emitido depois do marco vale_a_partir).
 export type Resultado =
   | { sucesso: true; sessaoRenovada: boolean }
-  | { sucesso: false; mensagem: string; hint: string | null; sessaoId?: string };
+  | { sucesso: false; mensagem: string; hint: string | null; sessaoId?: string; operacao?: string };
 
 const MSG_FALHA = "Não foi possível concluir. Verifique a conexão e tente de novo.";
 
@@ -294,44 +294,31 @@ async function idDaSessao(): Promise<string | null> {
 // sobreviver à recarga da página: a tentativa pode ainda chegar ao banco, e
 // outra senha na mesma sessão poderia ser sobrescrita por ela. Gravada antes
 // do envio; sai com a resposta definitiva (recusa com código ou sucesso) ou
-// com a prova encontrada. Cada sessão tem a própria chave
-// (honorteam:senha:<sessão>, valor "enviada:<ms>:<operação>"), e cada tentativa só
-// grava ou remove a da sessão que ela capturou. Marca de outra sessão só
-// sai depois de 24 horas sem ser regravada: nenhuma tentativa fica tanto
+// com uma prova da sessão encontrada. Cada envio tem a própria chave
+// (honorteam:senha:<sessão>:<operação>, valor = horário em ms): abas da
+// mesma sessão não apagam nem sobrescrevem a marca uma da outra. Marca de
+// outra sessão só sai depois de 24 horas: nenhuma tentativa fica tanto
 // tempo em trânsito. É a única marca no navegador: a renovação que falta
 // depois de uma gravação o painel descobre pelo banco (renovarSeFaltar).
 const PREFIXO_SENHA = "honorteam:senha:";
 const VIDA_DA_MARCA_MS = 24 * 60 * 60 * 1000;
 const antiga = (em: number) => !(Date.now() - em < VIDA_DA_MARCA_MS);
-const chaveDaSenha = (sessaoId: string) => PREFIXO_SENHA + sessaoId;
+const chaveDaSenha = (sessaoId: string, operacao: string) => `${PREFIXO_SENHA}${sessaoId}:${operacao}`;
 
-/** Horário da marca da sessão (0 se o valor não traz um), ou null sem marca. */
-function marcaDaSenha(sessaoId: string): number | null {
-  try {
-    const v = localStorage.getItem(chaveDaSenha(sessaoId));
-    return v === null ? null : Number(v.split(":")[1]) || 0;
-  } catch {
-    return null;
-  }
-}
+type MarcaDaSenha = { sessaoId: string; operacao: string; em: number };
 
-/** A operação do envio guardada na marca da sessão (a prova precisa ser dela). */
-function operacaoDaMarca(sessaoId: string): string | null {
+/** As marcas guardadas (relidas a cada chamada: outra aba pode ter mudado). */
+function marcasDaSenha(): MarcaDaSenha[] {
   try {
-    return localStorage.getItem(chaveDaSenha(sessaoId))?.split(":")[2] || null;
-  } catch {
-    return null;
-  }
-}
-
-function sessoesComMarca(): string[] {
-  try {
-    const ids: string[] = [];
+    const marcas: MarcaDaSenha[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k?.startsWith(PREFIXO_SENHA) && k.length > PREFIXO_SENHA.length) ids.push(k.slice(PREFIXO_SENHA.length));
+      if (!k?.startsWith(PREFIXO_SENHA)) continue;
+      const [sessaoId, operacao] = k.slice(PREFIXO_SENHA.length).split(":");
+      // Chave fora do formato: horário 0, sai como antiga.
+      marcas.push({ sessaoId: sessaoId ?? "", operacao: operacao ?? "", em: Number(localStorage.getItem(k)) || 0 });
     }
-    return ids;
+    return marcas;
   } catch {
     return [];
   }
@@ -339,26 +326,24 @@ function sessoesComMarca(): string[] {
 
 function marcar(sessaoId: string, operacao: string) {
   try {
-    localStorage.setItem(chaveDaSenha(sessaoId), `enviada:${Date.now()}:${operacao}`);
+    localStorage.setItem(chaveDaSenha(sessaoId, operacao), String(Date.now()));
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
 }
 
-function esquecerMarca(sessaoId: string) {
+function esquecerMarca(sessaoId: string, operacao: string) {
   try {
-    localStorage.removeItem(chaveDaSenha(sessaoId));
+    localStorage.removeItem(chaveDaSenha(sessaoId, operacao));
   } catch {
     /* nada guardado */
   }
 }
 
-/** Remove as marcas de outras sessões já antigas (relidas na hora de remover). */
+/** Remove as marcas de outras sessões já antigas. */
 function limparMarcasAntigas(sessaoAtual: string | null) {
-  for (const id of sessoesComMarca()) {
-    if (id === sessaoAtual) continue;
-    const em = marcaDaSenha(id);
-    if (em !== null && antiga(em)) esquecerMarca(id);
+  for (const m of marcasDaSenha()) {
+    if (m.sessaoId !== sessaoAtual && antiga(m.em)) esquecerMarca(m.sessaoId, m.operacao);
   }
 }
 
@@ -366,32 +351,45 @@ function limparMarcasAntigas(sessaoAtual: string | null) {
  * Uma senha desta sessão ficou sem resposta (em outra montagem da tela, em
  * outra aba ou antes de recarregar a página)? "incerta": a prova não
  * apareceu (ou não deu para conferir), e a sessão não pode gravar outra;
- * null: nada pendente (sem marca, ou a prova apareceu e a marca saiu).
+ * null: nada pendente (sem marca, ou a prova apareceu e as marcas saíram).
  */
 export async function senhaSemResposta(): Promise<"incerta" | null> {
-  if (!sessoesComMarca().length) return null;
+  if (!marcasDaSenha().length) return null;
   const sessaoId = await idDaSessao().catch(() => undefined);
   if (sessaoId === undefined) {
     // Sem saber a sessão: qualquer marca recente segura a tela.
-    return sessoesComMarca().some((id) => !antiga(marcaDaSenha(id) ?? 0)) ? "incerta" : null;
+    return marcasDaSenha().some((m) => !antiga(m.em)) ? "incerta" : null;
   }
-  // Só a chave desta sessão decide; as de outras sessões não são apagadas
+  // Só as marcas desta sessão decidem; as de outras sessões não são apagadas
   // aqui (outra aba pode ter acabado de gravar a dela), a não ser as antigas.
   limparMarcasAntigas(sessaoId);
-  if (!sessaoId || marcaDaSenha(sessaoId) === null) return null;
-  const gravada = await senhaGravada().catch(() => null);
-  return gravada ? null : "incerta";
+  if (!sessaoId || !marcasDaSenha().some((m) => m.sessaoId === sessaoId)) return null;
+  return (await senhaResolvida().catch(() => false)) ? null : "incerta";
 }
 
 /**
- * A prova de senha desta sessão chegou a ser gravada? Mesma conferência do
- * aceite no banco (menos o hash, que o front não lê): a prova é da sessão do
- * token atual, de depois do login pelo link, e a marca definir_senha saiu.
- * Só a marca ausente não basta: a tela também pede a senha quando falta a
- * prova numa conta sem a marca.
+ * Há uma prova de senha da sessão do token atual valendo? Com ela, o banco
+ * recusa qualquer outra operação da sessão (senha_ja_definida): todas as
+ * tentativas da sessão terminaram, e as marcas dela saem. Não depende das
+ * marcas (navegador sem armazenamento).
  */
-export async function senhaGravada(): Promise<boolean> {
-  if (!supabase) return false;
+export async function senhaResolvida(): Promise<boolean> {
+  const prova = await provaDaSessao();
+  if (!prova) return false;
+  for (const m of marcasDaSenha()) if (m.sessaoId === prova.sessaoId) esquecerMarca(m.sessaoId, m.operacao);
+  return true;
+}
+
+/**
+ * A prova de senha da sessão do token atual: mesma conferência do aceite no
+ * banco (menos o hash, que o front não lê): a prova é desta sessão, de depois
+ * do login pelo link, e a marca definir_senha saiu. Devolve a operação que a
+ * gravou (null se gravada sem operação), ou null sem prova. Só a marca
+ * ausente não basta: a tela também pede a senha quando falta a prova numa
+ * conta sem a marca.
+ */
+async function provaDaSessao(): Promise<{ sessaoId: string; operacao: string | null } | null> {
+  if (!supabase) return null;
   const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
   if (erroSessao) throw erroSessao;
   const claims = sessao.session ? claimsDoToken(sessao.session.access_token) : null;
@@ -401,21 +399,30 @@ export async function senhaGravada(): Promise<boolean> {
     .filter((a) => typeof a.method === "string" && METODOS_DE_LINK.includes(a.method))
     .map((a) => Number(a.timestamp))
     .filter((t) => Number.isFinite(t));
-  if (!sessaoId || links.length === 0) return false;
+  if (!sessaoId || links.length === 0) return null;
   const { data, error } = await supabase.auth.getUser();
   if (error) throw error;
   const app = data.user?.app_metadata ?? {};
-  // A prova precisa ser da operação desta aba: outra aba da mesma sessão,
-  // com outra senha, também grava uma prova desta sessão.
-  const operacao = operacaoDaMarca(sessaoId);
-  const gravada =
+  const valida =
     app.definir_senha !== true &&
     app.senha_redefinida_sessao === sessaoId &&
-    Number(app.senha_redefinida_em) >= Math.max(...links) &&
-    (!operacao || app.senha_operacao === operacao);
-  // Com a prova, a tentativa sem resposta desta sessão já terminou.
-  if (gravada) esquecerMarca(sessaoId);
-  return gravada;
+    Number(app.senha_redefinida_em) >= Math.max(...links);
+  if (!valida) return null;
+  return { sessaoId, operacao: typeof app.senha_operacao === "string" ? app.senha_operacao : null };
+}
+
+/**
+ * Depois de uma resposta perdida: o envio desta operação gravou a senha?
+ * "desta": a prova é desta operação (a senha digitada vale); "outra": a
+ * prova é de outra operação da mesma sessão (outra aba gravou a senha dela,
+ * e o banco recusa esta enquanto aquela prova valer); null: sem prova, a
+ * tentativa pode ainda chegar. Com a prova, a marca desta operação sai.
+ */
+export async function senhaGravada(operacao: string): Promise<"desta" | "outra" | null> {
+  const prova = await provaDaSessao();
+  if (!prova) return null;
+  esquecerMarca(prova.sessaoId, operacao);
+  return prova.operacao === operacao ? "desta" : "outra";
 }
 
 // Recusas da concluir-senha antes da gravação ou com a transação desfeita.
@@ -459,16 +466,16 @@ export async function definirSenha(senha: string): Promise<Resultado> {
       // da gravação) e código desconhecido contam como resposta perdida.
       if (hint && RECUSAS_DA_SENHA.includes(hint)) {
         // Só a marca desta tentativa (a sessão capturada antes do envio).
-        if (sessaoId) esquecerMarca(sessaoId);
+        if (sessaoId) esquecerMarca(sessaoId, operacao);
         return falha(hint);
       }
-      return falha(null);
+      return { ...falha(null), operacao };
     }
   } catch {
-    return falha(null);
+    return { ...falha(null), operacao };
   }
   // Gravada: a tentativa terminou. Falta renovar (aqui, ou na próxima carga).
-  if (sessaoId) esquecerMarca(sessaoId);
+  if (sessaoId) esquecerMarca(sessaoId, operacao);
   // A senha já está gravada: uma falha na renovação não a desfaz.
   return { sucesso: true, sessaoRenovada: await renovarSessao() };
 }
