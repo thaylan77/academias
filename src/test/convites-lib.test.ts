@@ -14,13 +14,18 @@ const falso = vi.hoisted(() => ({
   invoke: vi.fn(),
   otp: vi.fn(),
   email: { valor: "ana@a.test" as string | undefined },
+  semSessao: { valor: false },
 }));
 
 vi.mock("../lib/supabase", () => ({
   supabase: {
     auth: {
       getSession: async () => ({
-        data: { session: { user: { id: "u1", email: falso.email.valor }, access_token: falso.token.valor } },
+        data: {
+          session: falso.semSessao.valor
+            ? null
+            : { user: { id: "u1", email: falso.email.valor }, access_token: falso.token.valor },
+        },
         error: null,
       }),
       signInWithOtp: falso.otp,
@@ -389,6 +394,17 @@ describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)",
     falso.vinculos.mockReset();
   });
   afterEach(() => vi.useRealTimers());
+
+  it("sem sessão (quem ainda vai entrar): não renova e segue para o login", async () => {
+    falso.semSessao.valor = true;
+    falso.refresh.mockResolvedValue({ error: new Error("sem sessão") });
+    try {
+      await expect(renovarSeFaltar()).resolves.toBe(true);
+      expect(falso.refresh).not.toHaveBeenCalled();
+    } finally {
+      falso.semSessao.valor = false;
+    }
+  });
 
   it("todos os vínculos já valem: não renova", async () => {
     falso.vinculos.mockReturnValue([valendo("a"), valendo("b", "admin")]);

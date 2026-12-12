@@ -175,10 +175,14 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
  * (aceito numa sessão mais nova) não muda com a renovação: se a última
  * renovação (já depois do segundo do marco) chegou sem erro, o painel abre
  * com os que valem. false: a renovação não chegou (sem conexão), e o painel
- * pede para atualizar a sessão antes de abrir.
+ * pede para atualizar a sessão antes de abrir. Sem sessão: true (o painel
+ * mostra o login).
  */
 export async function renovarSeFaltar(): Promise<boolean> {
   if (!supabase) return true;
+  // Sem sessão não há o que renovar: a carga segue para o login.
+  const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
+  if (!erroSessao && !sessao?.session) return true;
   if (await vinculosValendo().catch(() => false)) return true;
   let renovou = false;
   for (let tentativa = 0; tentativa < 2; tentativa++) {
