@@ -60,7 +60,18 @@ Deno.test("sessão do link: grava senha e prova com o usuário e a sessão do to
     p_sessao: SESSAO,
     p_senha: "senha-nova-123",
     p_aal: null,
+    p_operacao: null,
   });
+});
+
+Deno.test("a operação do envio vai para o banco com a prova", async () => {
+  const operacao = "0f8e2c1a-7b3d-4e5f-9a1b-2c3d4e5f6a7b";
+  const r = await chama({}, { senha: "senha-nova-123", operacao });
+  assertEquals(r.status, 200);
+  assertEquals(
+    (r.de("rpc:definir_senha_comprovada_interna")[0].args[0] as { p_operacao: string }).p_operacao,
+    operacao,
+  );
 });
 
 Deno.test("hint do banco repassado sem texto cru", async () => {
@@ -76,7 +87,15 @@ Deno.test("hint do banco repassado sem texto cru", async () => {
 });
 
 Deno.test("corpo inválido: dados_invalidos", async () => {
-  for (const corpo of [{ senha: 12345678 }, "{nao e json", {}]) {
+  for (
+    const corpo of [
+      { senha: 12345678 },
+      "{nao e json",
+      {},
+      { senha: "senha-nova-123", operacao: "nao-e-uuid" },
+      { senha: "senha-nova-123", operacao: 123 },
+    ]
+  ) {
     const r = await chama({}, corpo);
     assertEquals(r.corpo, { erro: "dados_invalidos" });
     assertEquals(r.de("rpc:definir_senha_comprovada_interna").length, 0);

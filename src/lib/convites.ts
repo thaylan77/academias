@@ -86,6 +86,7 @@ const MENSAGEM_DO_HINT: Record<string, string> = {
   // senha (concluir-senha)
   dados_invalidos: "A senha precisa de pelo menos 8 caracteres e não pode ser longa demais.",
   senha_repetida: "Essa já é a sua senha atual. Escolha outra.",
+  senha_ja_definida: "A senha desta sessão já foi criada em outra aba. Use a senha criada lá.",
   senha_nao_verificavel: "Não foi possível conferir a senha atual da conta. Use \"Esqueci a senha\" no login.",
   mfa_necessario: "Sua conta usa verificação em duas etapas. Conclua a verificação antes de definir a senha.",
   limite_tentativas: "Muitas tentativas. Espere 15 minutos e tente de novo.",
@@ -294,7 +295,7 @@ async function idDaSessao(): Promise<string | null> {
 // outra senha na mesma sessão poderia ser sobrescrita por ela. Gravada antes
 // do envio; sai com a resposta definitiva (recusa com código ou sucesso) ou
 // com a prova encontrada. Cada sessão tem a própria chave
-// (honorteam:senha:<sessão>, valor "enviada:<ms>"), e cada tentativa só
+// (honorteam:senha:<sessão>, valor "enviada:<ms>:<operação>"), e cada tentativa só
 // grava ou remove a da sessão que ela capturou. Marca de outra sessão só
 // sai depois de 24 horas sem ser regravada: nenhuma tentativa fica tanto
 // tempo em trânsito. É a única marca no navegador: a renovação que falta
@@ -314,6 +315,15 @@ function marcaDaSenha(sessaoId: string): number | null {
   }
 }
 
+/** A operação do envio guardada na marca da sessão (a prova precisa ser dela). */
+function operacaoDaMarca(sessaoId: string): string | null {
+  try {
+    return localStorage.getItem(chaveDaSenha(sessaoId))?.split(":")[2] || null;
+  } catch {
+    return null;
+  }
+}
+
 function sessoesComMarca(): string[] {
   try {
     const ids: string[] = [];
@@ -327,9 +337,9 @@ function sessoesComMarca(): string[] {
   }
 }
 
-function marcar(sessaoId: string) {
+function marcar(sessaoId: string, operacao: string) {
   try {
-    localStorage.setItem(chaveDaSenha(sessaoId), `enviada:${Date.now()}`);
+    localStorage.setItem(chaveDaSenha(sessaoId), `enviada:${Date.now()}:${operacao}`);
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
@@ -395,10 +405,14 @@ export async function senhaGravada(): Promise<boolean> {
   const { data, error } = await supabase.auth.getUser();
   if (error) throw error;
   const app = data.user?.app_metadata ?? {};
+  // A prova precisa ser da operação desta aba: outra aba da mesma sessão,
+  // com outra senha, também grava uma prova desta sessão.
+  const operacao = operacaoDaMarca(sessaoId);
   const gravada =
     app.definir_senha !== true &&
     app.senha_redefinida_sessao === sessaoId &&
-    Number(app.senha_redefinida_em) >= Math.max(...links);
+    Number(app.senha_redefinida_em) >= Math.max(...links) &&
+    (!operacao || app.senha_operacao === operacao);
   // Com a prova, a tentativa sem resposta desta sessão já terminou.
   if (gravada) esquecerMarca(sessaoId);
   return gravada;
@@ -408,6 +422,7 @@ export async function senhaGravada(): Promise<boolean> {
 const RECUSAS_DA_SENHA = [
   "dados_invalidos",
   "senha_repetida",
+  "senha_ja_definida",
   "senha_nao_verificavel",
   "mfa_necessario",
   "limite_tentativas",
@@ -430,10 +445,13 @@ export async function definirSenha(senha: string): Promise<Resultado> {
   if (!supabase) return falha(null);
   // Marca antes do envio: se a resposta se perder (ou a página recarregar
   // no meio), a sessão segue sem gravar outra senha.
+  // A operação deste envio vai com a senha e fica na prova: depois de uma
+  // resposta perdida, só a prova desta operação dá a senha por gravada.
+  const operacao = crypto.randomUUID();
   const sessaoId = await idDaSessao().catch(() => null);
-  if (sessaoId) marcar(sessaoId);
+  if (sessaoId) marcar(sessaoId, operacao);
   try {
-    const { error } = await supabase.functions.invoke("concluir-senha", { body: { senha } });
+    const { error } = await supabase.functions.invoke("concluir-senha", { body: { senha, operacao } });
     if (error) {
       const hint = await hintDaFuncao(error);
       // Só uma recusa que garante que nada foi gravado encerra a tentativa.

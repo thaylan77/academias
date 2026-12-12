@@ -294,6 +294,49 @@ Deno.test({
 });
 
 Deno.test({
+  name:
+    "duas abas da mesma sessão com senhas diferentes: a prova guarda a operação, e a segunda não substitui a primeira",
+  ignore: !ativo,
+  async fn() {
+    const { token, academiaId } = await prepararDono("duas-abas");
+    const funcoes = `${url}/functions/v1`;
+    const convidado = email("duas-abas-convidado");
+    const r = await fetch(`${funcoes}/convidar-membro`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, apikey: anonKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ academia_id: academiaId, email: convidado, papel: "professor" }),
+    });
+    const corpo = await r.json();
+    assertEquals(r.status, 200, JSON.stringify(corpo));
+
+    const [link] = await linksPara(convidado, 1);
+    assert(link, "o e-mail do convite traz o link de verificação");
+    const { acesso } = await abrirLink(link);
+    assert(acesso, "o redirect traz a sessão aberta pelo link");
+
+    const enviar = (senha: string, operacao: string) =>
+      fetch(`${funcoes}/concluir-senha`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${acesso}`, apikey: anonKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ senha, operacao }),
+      });
+    const opA = crypto.randomUUID();
+    const a = await enviar("senha-da-aba-a-1", opA);
+    assertEquals([a.status, await a.json()], [200, { ok: true }]);
+    // A aba B, na mesma sessão, com outra senha: recusada sem gravar.
+    const b = await enviar("senha-da-aba-b-1", crypto.randomUUID());
+    assertEquals([b.status, await b.json()], [400, { erro: "senha_ja_definida" }]);
+
+    const usuario = await novoAnon().auth.getUser(acesso);
+    assertEquals(usuario.data.user?.app_metadata?.senha_operacao, opA, "a prova é da operação da aba A");
+    const comA = await novoAnon().auth.signInWithPassword({ email: convidado, password: "senha-da-aba-a-1" });
+    assertEquals(comA.error, null, "vale a senha da aba A");
+    const comB = await novoAnon().auth.signInWithPassword({ email: convidado, password: "senha-da-aba-b-1" });
+    assert(comB.error, "a senha da aba B não foi gravada");
+  },
+});
+
+Deno.test({
   name: "duas academias convidam a mesma conta não confirmada: o segundo envio é suprimido e o primeiro link vale",
   ignore: !ativo,
   async fn() {

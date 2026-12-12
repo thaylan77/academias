@@ -115,6 +115,7 @@ O código vai no `hint` do erro (`raise exception '<mensagem em português>' usi
 | `limite_convites` | `criar_convite_interna` | 5 e-mails desta academia para o mesmo endereço em 24 horas (pelas outras academias, grava sem envio, como acima), ou 30 convites criados ou com envio na academia em 24 horas |
 | `senha_pendente` | `aceitar_convite` | a conta não definiu senha nova depois de abrir o link (`app_metadata.senha_redefinida_em`, gravado pela Edge Function `concluir-senha`), ou ainda está marcada para definir senha (`app_metadata.definir_senha`) |
 | `senha_repetida` | `definir_senha_comprovada_interna` (pela `concluir-senha`) | a senha nova é igual à atual |
+| `senha_ja_definida` | `definir_senha_comprovada_interna` (pela `concluir-senha`) | outra operação desta mesma sessão (outra aba) já gravou a senha, e a prova dela ainda vale |
 | `senha_nao_verificavel` | `definir_senha_comprovada_interna` (pela `concluir-senha`) | a senha atual da conta está num formato que o banco não confere (não é bcrypt); a pessoa usa "esqueci a senha" do Auth |
 | `sem_sessao` | Edge Functions `convidar-membro` e `concluir-senha` | pedido sem token ou com token que o Auth não aceita |
 | `mfa_necessario` | `definir_senha_comprovada_interna` (pela `concluir-senha`) | a conta tem fator MFA verificado e a sessão ainda não passou pelo segundo fator (aal1) |

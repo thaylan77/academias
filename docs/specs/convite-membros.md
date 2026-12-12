@@ -386,6 +386,11 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   transação própria (`registrar_tentativa_senha_interna`): no máximo 5 por
   conta em 15 minutos; a partir daí, 429 `limite_tentativas`.
   Sucesso: `{ ok: true }`, e o front renova a sessão.
+  Cada envio leva uma operação (uuid gerado pelo front), gravada com a
+  prova (`app_metadata.senha_operacao`). Outra operação da mesma sessão
+  (outra aba, com outra senha) não substitui uma prova que ainda vale:
+  `senha_ja_definida`. Com a resposta perdida, a prova só dá a senha por
+  gravada se for da operação desta aba.
   Resposta perdida (sem código): o front confere a prova desta sessão. Sem
   ela, a tentativa pode ainda chegar ao banco e sobrescrever uma senha
   nova da mesma sessão, então a sessão não grava outra senha, nem depois

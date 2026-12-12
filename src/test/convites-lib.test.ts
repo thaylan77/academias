@@ -245,13 +245,52 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
       return { data: null, error: new Error("rede") };
     });
     expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null });
-    expect(durante).toMatch(/^enviada:\d+$/);
+    expect(durante).toMatch(/^enviada:[0-9]+:[0-9a-f-]{36}$/);
     expect(marca("s1")).not.toBeNull();
 
     localStorage.clear();
     falso.invoke.mockRejectedValue(new Error("rede"));
     await definirSenha("senha-forte-1");
     expect(marca("s1")).not.toBeNull();
+  });
+
+  it("cada envio leva a sua operação no corpo e na marca", async () => {
+    const corpos: { operacao?: string }[] = [];
+    falso.invoke.mockImplementation(async (_nome: string, { body }: { body: { operacao?: string } }) => {
+      corpos.push(body);
+      return { data: null, error: new Error("rede") };
+    });
+    await definirSenha("senha-forte-1");
+    expect(marca("s1")?.split(":")[2]).toBe(corpos[0].operacao);
+    await definirSenha("senha-forte-2");
+    expect(corpos[1].operacao).not.toBe(corpos[0].operacao);
+  });
+
+  it("duas abas, senhas diferentes: a prova de outra operação não dá esta senha por gravada", async () => {
+    localStorage.setItem(chave("s1"), `enviada:${Date.now()}:op-desta-aba`);
+    falso.usuario.mockResolvedValue({
+      data: { user: { app_metadata: { senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 5, senha_operacao: "op-da-outra-aba" } } },
+      error: null,
+    });
+    expect(await senhaSemResposta()).toBe("incerta");
+    expect(marca("s1")).not.toBeNull();
+
+    falso.usuario.mockResolvedValue({
+      data: { user: { app_metadata: { senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 5, senha_operacao: "op-desta-aba" } } },
+      error: null,
+    });
+    expect(await senhaSemResposta()).toBeNull();
+    expect(marca("s1")).toBeNull();
+  });
+
+  it("senha_ja_definida (outra aba já criou a senha desta sessão): recusa definitiva, com a mensagem", async () => {
+    falso.invoke.mockResolvedValue(recusa("senha_ja_definida"));
+    expect(await definirSenha("senha-forte-1")).toMatchObject({
+      sucesso: false,
+      hint: "senha_ja_definida",
+      mensagem: "A senha desta sessão já foi criada em outra aba. Use a senha criada lá.",
+    });
+    expect(marca("s1")).toBeNull();
   });
 
   it("erro_interno ou código desconhecido: pode ter gravado; a marca fica", async () => {
