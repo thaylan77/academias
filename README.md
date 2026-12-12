@@ -12,13 +12,25 @@ O que já existe em `main`:
 
 - **Banco** (Supabase, Postgres): schema multi-tenant com RLS em todas as
   tabelas, papéis da equipe (dono, admin, professor, recepção, totem),
-  matrícula online, check-in por QR com token rotativo, graduações e
-  financeiro (cobranças, recorrência, baixa manual, inadimplência).
-  Duas matrículas não canceladas do mesmo aluno, na mesma turma e com
-  períodos sobrepostos, são recusadas pelo banco; turma e horários são
-  gravados numa transação só.
-- **Testes pgTAP** de RLS, check-in, matrícula, turmas e financeiro,
-  incluindo cenários de isolamento entre academias e de concorrência.
+  matrícula online, check-in por QR com token rotativo, graduações,
+  financeiro (cobranças, recorrência, baixa manual, inadimplência) e
+  convite de membros da equipe. Duas matrículas não canceladas do mesmo
+  aluno, na mesma turma e com períodos sobrepostos, são recusadas pelo
+  banco; turma e horários são gravados numa transação só.
+- **Convite da equipe** (banco e Edge Functions): o dono ou o admin
+  convida pelo e-mail, com um papel (o admin não convida dono). O convite
+  vale 7 dias e tem limite de reenvio; o aceite exige o e-mail confirmado
+  e a senha definida no fluxo do convite. Nenhuma alteração pela API deixa
+  a academia sem dono ativo. As telas ainda não estão em `main` (ver
+  [Próximos passos](#próximos-passos)).
+- **Edge Functions** (Deno): `convidar-membro`, que cria o convite e manda
+  o e-mail pelo Supabase Auth, e `concluir-senha`, que grava a senha do
+  convidado junto com a prova que o aceite exige. São as únicas que usam
+  a `service_role`.
+- **Testes**: pgTAP de RLS, check-in, matrícula, turmas, financeiro,
+  portal e convites, incluindo cenários de isolamento entre academias e de
+  concorrência; Deno para as Edge Functions, com o Auth simulado e, no CI,
+  contra o Auth local; Vitest para o front.
 - **Front** (React + Vite + TypeScript + Tailwind):
   - páginas públicas: matrícula online, check-in do aluno e totem com o QR
     da turma;
@@ -31,16 +43,64 @@ O que já existe em `main`:
     da geração automática) e graduações (progresso, registro e catálogo de
     faixas), com cada papel vendo só o que pode;
   - **portal do aluno** (`/portal`): o aluno ou o responsável entra por
-    link mágico (o mesmo acesso da tela de check-in) e vê a graduação dos
-    próprios cadastros, ou dos filhos, ligados ao e-mail com que entrou.
+    link mágico (o mesmo acesso da tela de check-in) e vê a graduação e o
+    histórico de presenças dos próprios cadastros, ou dos filhos, ligados
+    ao e-mail com que entrou.
 - **Geração diária de cobranças** das academias ativas pelo `pg_cron`,
   com registro de cada execução e das falhas por academia.
 
-Ainda não existe: integração com gateway de pagamento (schema e RLS
-prontos; faltam as Edge Functions, o webhook e as telas, conforme
-[a spec](docs/specs/financeiro-gateway-webhook.md)), convite de membros da
-equipe por e-mail, pagamentos no portal do aluno e lembretes por WhatsApp.
-O backlog está no fim do [AGENTS.md](AGENTS.md) e nas issues.
+## Próximos passos
+
+Os itens com número são issues abertas; a lista completa está nas
+[issues](https://github.com/thaylan77/academias/issues).
+
+**Em andamento**
+
+- Telas Equipe e `/painel/convites`
+  ([#102](https://github.com/thaylan77/academias/issues/102)). O banco e
+  as Edge Functions já estão em `main`.
+- Novo design da matrícula pública
+  ([#93](https://github.com/thaylan77/academias/issues/93)).
+
+**Cadastro e assinatura das academias**
+
+- Cadastro de academia nova em `/comecar`
+  ([#104](https://github.com/thaylan77/academias/issues/104)).
+- Assinatura do SaaS no Stripe: planos, checkout, webhook e limite de
+  alunos ([#105](https://github.com/thaylan77/academias/issues/105)).
+- Termos de uso, com a regra de encerramento e retenção revisada por
+  advogado ([#31](https://github.com/thaylan77/academias/issues/31),
+  aguardando decisão).
+
+**Pagamento dos alunos**
+
+- Edge Functions do gateway de pagamento e do webhook
+  ([#17](https://github.com/thaylan77/academias/issues/17)). Schema e RLS
+  já existem; o desenho está
+  [na spec](docs/specs/financeiro-gateway-webhook.md).
+- Minhas cobranças no portal do aluno, com link de pagamento
+  ([#75](https://github.com/thaylan77/academias/issues/75)).
+
+**Segurança**
+
+- Captcha na matrícula online, com Edge Function e Turnstile
+  ([#42](https://github.com/thaylan77/academias/issues/42)).
+- Telefone da matrícula online validado no servidor
+  ([#97](https://github.com/thaylan77/academias/issues/97)).
+- Escritas de negócio exigindo sessão viva no Auth
+  ([#83](https://github.com/thaylan77/academias/issues/83)).
+- Pareamento do totem por código de uso único
+  ([#15](https://github.com/thaylan77/academias/issues/15)).
+
+**Depois**
+
+- Encerramento de academia
+  ([#19](https://github.com/thaylan77/academias/issues/19)).
+- Login do aluno por WhatsApp
+  ([#32](https://github.com/thaylan77/academias/issues/32), aguardando
+  decisão).
+- Lembretes no WhatsApp e fotos dos alunos (backlog do
+  [AGENTS.md](AGENTS.md)).
 
 ## Telas
 
@@ -102,9 +162,11 @@ faixas; recepção consulta.
 ### Portal do aluno
 
 Em `/portal`, o aluno ou o responsável pede o link mágico pelo e-mail (o
-mesmo acesso da tela de check-in) e vê a faixa e o grau atuais dos
-próprios cadastros, ou dos filhos, ligados a esse e-mail. Quem tem
-cadastro em mais de uma academia vê os de todas elas.
+mesmo acesso da tela de check-in) e vê, dos próprios cadastros ou dos
+filhos ligados a esse e-mail, a faixa e o grau atuais e o histórico de
+presenças, da mais recente para a mais antiga, com a turma e como cada
+uma foi registrada (QR, recepção ou professor). Quem tem cadastro em mais
+de uma academia vê os de todas elas.
 
 ### Totem de presença
 
@@ -168,18 +230,36 @@ npx supabase@2.119.0 migration new <nome>   # nova migration
 
 A CLI do Supabase é fixa na versão `2.119.0`, a mesma do CI.
 
+Edge Functions (Deno 2.5.6, a versão do CI):
+
+```bash
+cd supabase/functions
+deno fmt --check && deno lint
+deno test --frozen --no-prompt tests/*_test.ts   # com o Auth simulado
+```
+
+Os testes de integração (`tests/integracao/`) rodam só no CI, contra o
+Supabase local dele.
+
 ## Banco e testes
 
 - As migrations ficam em `supabase/migrations/`. Migration já aplicada não
   se edita: cria-se outra.
 - O workflow [Banco](.github/workflows/banco.yml) é o verde oficial. A cada
   push e pull request ele aplica as migrations do zero, roda os testes
-  pgTAP, confere se `src/types/database.ts` bate com o banco e roda lint,
+  pgTAP, confere se `src/types/database.ts` bate com o banco, testa as
+  Edge Functions (com o Auth simulado e contra o Auth local) e roda lint,
   testes e build do front.
+- O workflow [Segurança](.github/workflows/seguranca.yml) faz uma revisão
+  de segurança automática nos PRs do dono do repositório. É só
+  informativa: comenta no PR, não é check exigido e não substitui a
+  revisão do Codex.
 - `src/types/database.ts` é gerado pelo CI (artifact `database-types`). Não
   edite à mão.
 - O projeto Supabase de desenvolvimento compartilhado só recebe `main`, por
-  `supabase db push`, depois do merge. Testes nunca rodam contra ele.
+  `supabase db push`, depois do merge. Testes nunca rodam contra ele. As
+  Edge Functions vão para ele por `functions deploy`, também depois do
+  merge; os passos e os segredos estão no [AGENTS.md](AGENTS.md).
 
 Detalhes do seed e das suítes: [supabase/tests/README.md](supabase/tests/README.md).
 
@@ -188,6 +268,7 @@ Detalhes do seed e das suítes: [supabase/tests/README.md](supabase/tests/README
 ```
 supabase/migrations/   SQL versionado
 supabase/tests/        testes pgTAP
+supabase/functions/    Edge Functions (Deno) e os testes delas
 supabase/seed.sql      dados de exemplo (duas academias de demonstração)
 src/                   front-end
 src/pages/painel/      painel da equipe
@@ -209,6 +290,8 @@ docs/imagens/          capturas de tela do README
 - [docs/specs/financeiro-gateway-webhook.md](docs/specs/financeiro-gateway-webhook.md):
   gateway de pagamento e webhook (schema e RLS prontos; faltam as Edge
   Functions, o webhook e as telas).
+- [docs/specs/convite-membros.md](docs/specs/convite-membros.md): convite
+  da equipe por e-mail, aceite, prova de senha e a trava do último dono.
 
 ## Como contribuir
 
