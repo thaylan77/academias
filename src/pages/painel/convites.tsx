@@ -151,24 +151,43 @@ export const ConvitesTela: React.FC<{
   aoGravar?: (fim: Promise<RenovacaoQueFalta>) => void;
   gravacaoAnterior?: Promise<RenovacaoQueFalta>;
   aoSairDeTodos?: (aviso: string, sessaoEsperada?: string) => void;
-}> = ({ aoAceitar, aoIrParaPainel, aoGravar, gravacaoAnterior, aoSairDeTodos }) => {
+}> = (props) => {
+  // A sessão com que a tela carregou deixou de ser a do navegador (saída, ou
+  // outro login em qualquer aba). A trava é definitiva até recarregar a
+  // página: nenhuma ação começa, e o que ainda estiver em andamento não muda
+  // a tela nem avisa o painel (abrir academia, sair, entregar gravação).
+  const loginTrocado = useRef(false);
+  const livre = <A extends unknown[]>(fn?: (...a: A) => void) => (...a: A) => {
+    if (!loginTrocado.current) fn?.(...a);
+  };
+  const aoAceitar = livre(props.aoAceitar);
+  const aoIrParaPainel = livre(props.aoIrParaPainel);
+  const aoSairDeTodos = props.aoSairDeTodos && livre(props.aoSairDeTodos);
+  const { gravacaoAnterior } = props;
   // Roda a gravação e a entrega ao painel antes de esperar por ela.
   const gravando = (fazer: () => Promise<RenovacaoQueFalta>) => {
     const fim = fazer();
-    aoGravar?.(fim);
+    if (!loginTrocado.current) props.aoGravar?.(fim);
     return fim;
   };
-  const [estado, setEstado] = useState<Estado>({ fase: "carregando" });
-  const [aviso, setAviso] = useState<Aviso | null>(null);
+  const [estado, definirEstado] = useState<Estado>({ fase: "carregando" });
+  const [aviso, definirAviso] = useState<Aviso | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [recusando, setRecusando] = useState<string | null>(null);
-  const [pendente, setPendente] = useState<Pendente | null>(null);
+  const [pendente, definirPendente] = useState<Pendente | null>(null);
+  // Depois da trava, nada muda a tela (só a própria trava).
+  const setEstado = useCallback((v: React.SetStateAction<Estado>) => {
+    if (!loginTrocado.current) definirEstado(v);
+  }, []);
+  const setAviso = useCallback((v: React.SetStateAction<Aviso | null>) => {
+    if (!loginTrocado.current) definirAviso(v);
+  }, []);
+  const setPendente = useCallback((v: React.SetStateAction<Pendente | null>) => {
+    if (!loginTrocado.current) definirPendente(v);
+  }, []);
   const geracao = useRef(0);
   // Trava síncrona: dois cliques antes do próximo render não disparam duas ações.
   const emAndamento = useRef(false);
-  // A sessão com que a tela carregou deixou de ser a do navegador (saída, ou
-  // outro login em qualquer aba): nenhuma ação começa nem continua.
-  const loginTrocado = useRef(false);
   // Tela ainda montada: ação que termina depois de sair da rota ou de trocar
   // de login (a chave remonta a tela) não abre academia nenhuma.
   const viva = useRef(true);
@@ -187,6 +206,8 @@ export const ConvitesTela: React.FC<{
   // está lá com a resposta a caminho, e a conferência vem quando ela termina.
   const herdadaCorrendo = useRef(gravacaoAnterior !== undefined);
   const carregar = useCallback(async (manterSeFalhar = false) => {
+    // Tela travada pelo login trocado: nada a carregar até recarregar a página.
+    if (loginTrocado.current) return;
     const minha = ++geracao.current;
     try {
       const conta = await situacaoDaConta();
@@ -276,15 +297,14 @@ export const ConvitesTela: React.FC<{
   // atual (nova carga, com a sessão nova).
   const sessaoDaTela = estado.fase === "pronto" ? estado.sessaoId : undefined;
   useEffect(() => {
-    if (!sessaoDaTela) return;
-    loginTrocado.current = false;
+    if (!sessaoDaTela || loginTrocado.current) return;
     return observarTrocaDeSessao(sessaoDaTela, () => {
       if (loginTrocado.current) return;
       loginTrocado.current = true;
       geracao.current++;
-      setPendente(null);
-      setAviso(null);
-      setEstado({ fase: "login_trocado" });
+      definirPendente(null);
+      definirAviso(null);
+      definirEstado({ fase: "login_trocado" });
     });
   }, [sessaoDaTela]);
 
@@ -324,11 +344,7 @@ export const ConvitesTela: React.FC<{
           variant="outline"
           size="sm"
           className="mt-4"
-          onClick={() => {
-            loginTrocado.current = false;
-            setEstado({ fase: "carregando" });
-            carregar();
-          }}
+          onClick={() => window.location.reload()}
         >
           Continuar com o login atual
         </Button>

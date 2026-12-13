@@ -384,6 +384,32 @@ describe("Painel: /painel/convites", () => {
     expect(screen.getByRole("button", { name: "Continuar com o login atual" })).toBeInTheDocument();
   });
 
+  it("login trocado durante uma recusa pendente: a resposta não desfaz a trava nem carrega a lista do login novo", async () => {
+    let trocar!: () => void;
+    vi.spyOn(lib, "observarTrocaDeSessao").mockImplementation((_s, fn) => {
+      trocar = fn;
+      return () => {};
+    });
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, sessaoId: "s1" });
+    let soltar!: (r: lib.Resultado) => void;
+    vi.spyOn(lib, "recusarConvite").mockImplementation(() => new Promise((r) => (soltar = r)));
+    const listar = vi.spyOn(lib, "listarMeusConvites");
+    montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Recusar o convite/ }));
+    const lista = screen.getByRole("list", { name: "Convites pendentes" });
+    fireEvent.click(within(lista).getByRole("button", { name: /^Confirmar a recusa/ }));
+    act(() => trocar());
+    expect(await screen.findByText(/O login mudou em outra aba/)).toBeInTheDocument();
+    const cargas = listar.mock.calls.length;
+    await act(async () => soltar({ sucesso: true, sessaoRenovada: true }));
+
+    expect(screen.getByText(/O login mudou em outra aba/)).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Convites pendentes" })).not.toBeInTheDocument();
+    expect(listar.mock.calls.length).toBe(cargas);
+  });
+
   it("link novo com a mesma sessão: a saída global vai presa a ela", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
     vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");

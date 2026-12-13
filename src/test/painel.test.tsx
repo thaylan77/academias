@@ -234,10 +234,10 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
   });
 
   it("saída em outra aba leva esta aba ao login", async () => {
-    let avisar: (id: string | null) => void = () => {};
+    let avisar: (id: string | null, sessao?: string | null) => void = () => {};
     vi.spyOn(painel, "observarSessao").mockImplementation((cb) => {
-      avisar = cb;
-      cb("user-a");
+      avisar = (id, sessao) => cb(id, sessao === undefined ? (id ? `s-${id}` : null) : sessao);
+      cb("user-a", "s-user-a");
       return () => {};
     });
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
@@ -250,10 +250,10 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
   });
 
   it("troca de usuário em outra aba recarrega academias e papel; resposta atrasada do anterior é descartada", async () => {
-    let avisar: (id: string | null) => void = () => {};
+    let avisar: (id: string | null, sessao?: string | null) => void = () => {};
     vi.spyOn(painel, "observarSessao").mockImplementation((cb) => {
-      avisar = cb;
-      cb("dono-a");
+      avisar = (id, sessao) => cb(id, sessao === undefined ? (id ? `s-${id}` : null) : sessao);
+      cb("dono-a", "s-dono-a");
       return () => {};
     });
     let soltarAntiga: (v: AcademiaDoMembro[]) => void = () => {};
@@ -277,10 +277,10 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
     // Imita entrarNoPainel: consulta os vínculos (pendente até `concluirA`),
     // pergunta se pode gravar a sessão, grava (avisando SIGNED_IN) e confere de novo.
     async function comLoginPendente() {
-      let avisar: (id: string | null) => void = () => {};
+      let avisar: (id: string | null, sessao?: string | null) => void = () => {};
       vi.spyOn(painel, "observarSessao").mockImplementation((cb) => {
-        avisar = cb;
-        cb(null);
+        avisar = (id, sessao) => cb(id, sessao === undefined ? (id ? `s-${id}` : null) : sessao);
+        cb(null, null);
         return () => {};
       });
       const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
@@ -561,10 +561,10 @@ describe("Painel da equipe: convites", () => {
   });
 
   it("aceite que termina depois da troca de login em outra aba não abre a academia", async () => {
-    let avisar: (id: string | null) => void = () => {};
+    let avisar: (id: string | null, sessao?: string | null) => void = () => {};
     vi.spyOn(painel, "observarSessao").mockImplementation((cb) => {
-      avisar = cb;
-      cb("convidado");
+      avisar = (id, sessao) => cb(id, sessao === undefined ? (id ? `s-${id}` : null) : sessao);
+      cb("convidado", "s-convidado");
       return () => {};
     });
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValueOnce([]).mockResolvedValue([B]);
@@ -1003,6 +1003,43 @@ describe("Painel da equipe: convites", () => {
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Receber um link novo" })).toBeInTheDocument();
     expect(listar).not.toHaveBeenCalled();
+  });
+
+  it("senha incerta no painel: o link novo vai pela sessão da tentativa, não pela que estiver no navegador no clique", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
+    vi.spyOn(convites, "idDaSessao").mockResolvedValueOnce("s1").mockResolvedValue("s2");
+    const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "O login mudou em outra aba." });
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    await waitFor(() => expect(link).toHaveBeenCalledWith("s1"));
+    expect(link).not.toHaveBeenCalledWith("s2");
+  });
+
+  it("outra sessão do mesmo login com o aviso da senha aberto: o painel recarrega pela sessão nova", async () => {
+    let avisar: (id: string | null, sessao: string | null) => void = () => {};
+    vi.spyOn(painel, "observarSessao").mockImplementation((cb) => {
+      avisar = cb;
+      cb("u1", "s1");
+      return () => {};
+    });
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    const semResposta = vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
+    vi.spyOn(convites, "idDaSessao").mockResolvedValueOnce("s1").mockResolvedValue("s2");
+    const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "falhou" });
+    const sair = vi.spyOn(painel, "sairDoPainel");
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+    await screen.findByText(/A conexão caiu ao salvar a senha/);
+
+    act(() => avisar("u1", "s2"));
+    await waitFor(() => expect(semResposta).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    await waitFor(() => expect(link).toHaveBeenCalledWith("s2"));
+    expect(link).not.toHaveBeenCalledWith("s1");
+    expect(sair).not.toHaveBeenCalled();
   });
 
   it("recarregada em /painel/convites com a senha sem resposta: Voltar ao painel (com outra academia) não abre o painel", async () => {

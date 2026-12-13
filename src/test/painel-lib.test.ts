@@ -391,15 +391,34 @@ describe("Academias do login", () => {
       }
       const admin = { signOut: vi.fn().mockResolvedValue({ data: null, error: null }) };
       (cliente.auth as unknown as { admin: typeof admin }).admin = admin;
+      (cliente.auth as unknown as { storageKey: string }).storageKey = CHAVE;
       return { cliente, admin };
     };
+    const CHAVE = "sb-teste-auth-token";
+    const guardar = (sessao: string) => localStorage.setItem(CHAVE, JSON.stringify({ access_token: tokenDa(sessao) }));
+    afterEach(() => localStorage.removeItem(CHAVE));
 
-    it("revoga com o token da sessão esperada e limpa este navegador", async () => {
-      const { cliente, admin } = comSessoes("s1", "s1");
+    it("revoga com o token da sessão esperada e apaga a sessão guardada, sem a saída local do SDK", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      guardar("s1");
       const lib = await carregarComCliente(cliente);
       expect(await lib.sairDoPainel("global", "s1")).toBe(true);
       expect(admin.signOut).toHaveBeenCalledWith(tokenDa("s1"), "global");
-      expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+      expect(cliente.auth.signOut).not.toHaveBeenCalled();
+    });
+
+    it("login gravado por outra aba logo antes da limpeza: a sessão nova fica", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      guardar("s1");
+      admin.signOut.mockImplementation(async () => {
+        guardar("s2"); // outra aba grava o login novo enquanto a revogação roda
+        return { data: null, error: null };
+      });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(JSON.parse(localStorage.getItem(CHAVE)!).access_token).toBe(tokenDa("s2"));
+      expect(cliente.auth.signOut).not.toHaveBeenCalled();
     });
 
     it("login trocado em outra aba antes da saída: não revoga nada", async () => {
@@ -407,14 +426,6 @@ describe("Academias do login", () => {
       const lib = await carregarComCliente(cliente);
       expect(await lib.sairDoPainel("global", "s1")).toBe("sessao_trocada");
       expect(admin.signOut).not.toHaveBeenCalled();
-      expect(cliente.auth.signOut).not.toHaveBeenCalled();
-    });
-
-    it("login trocado durante a revogação: a sessão nova fica neste navegador", async () => {
-      const { cliente, admin } = comSessoes("s1", "s2");
-      const lib = await carregarComCliente(cliente);
-      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
-      expect(admin.signOut).toHaveBeenCalledWith(tokenDa("s1"), "global");
       expect(cliente.auth.signOut).not.toHaveBeenCalled();
     });
 
@@ -439,23 +450,24 @@ describe("Academias do login", () => {
     expect(await lib.sairDoPainel()).toBe(false);
   });
 
-  it("observarSessao repassa o id do usuário (ou null) e para de observar", async () => {
+  it("observarSessao repassa o id do usuário e o da sessão (ou null) e para de observar", async () => {
     const cliente = clienteFalso(VINCULOS, {});
     const unsubscribe = vi.fn();
-    let callback: (evento: string, sessao: { user: { id: string } } | null) => void = () => {};
+    let callback: (evento: string, sessao: { user: { id: string }; access_token: string } | null) => void = () => {};
     cliente.auth.onAuthStateChange.mockImplementation((cb) => {
       callback = cb;
       return { data: { subscription: { unsubscribe } } };
     });
     const lib = await carregarComCliente(cliente);
 
-    const vistos: Array<string | null> = [];
-    const parar = lib.observarSessao((id) => vistos.push(id));
-    callback("SIGNED_IN", { user: { id: "u1" } });
+    const vistos: Array<[string | null, string | null]> = [];
+    const parar = lib.observarSessao((id, sessao) => vistos.push([id, sessao]));
+    const token = `x.${btoa(JSON.stringify({ session_id: "s9" })).replace(/=+$/, "")}.y`;
+    callback("SIGNED_IN", { user: { id: "u1" }, access_token: token });
     callback("SIGNED_OUT", null);
     parar();
 
-    expect(vistos).toEqual(["u1", null]);
+    expect(vistos).toEqual([["u1", "s9"], [null, null]]);
     expect(unsubscribe).toHaveBeenCalled();
   });
 });

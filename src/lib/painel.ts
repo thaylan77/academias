@@ -259,11 +259,25 @@ export async function sairDoPainel(
     const { error } = await supabase.auth.admin.signOut(token, escopo);
     if (error) return false;
     // A sessão revogada sai deste navegador; outro login que entrou durante
-    // a saída fica.
-    if (await daSessao()) await supabase.auth.signOut({ scope: "local" });
+    // a saída fica. Sem chamar o signOut local do SDK, que leria a sessão
+    // corrente: confere e apaga a guardada numa só operação síncrona.
+    limparSessaoGuardadaSeFor(sessaoEsperada);
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Apaga a sessão guardada no navegador só se ela ainda for `sessao`. */
+function limparSessaoGuardadaSeFor(sessao: string) {
+  const chave = (supabase?.auth as unknown as { storageKey?: string } | undefined)?.storageKey;
+  if (!chave) return;
+  try {
+    const guardada = localStorage.getItem(chave);
+    const token = guardada ? JSON.parse(guardada)?.access_token : null;
+    if (typeof token === "string" && sessaoDoToken(token) === sessao) localStorage.removeItem(chave);
+  } catch {
+    /* nada guardado, ou ilegível: nada a apagar */
   }
 }
 
@@ -278,14 +292,14 @@ function sessaoDoToken(token: string): string | null {
 }
 
 /**
- * Avisa quando o usuário da sessão muda (saída ou entrada em outra aba,
- * troca de login). Recebe o id do usuário, ou `null` sem sessão. Devolve a
- * função que para de observar.
+ * Avisa quando a sessão muda (saída ou entrada em outra aba, troca de
+ * login). Recebe o id do usuário (ou `null` sem sessão) e o session_id do
+ * token (a renovação mantém o mesmo). Devolve a função que para de observar.
  */
-export function observarSessao(aoMudar: (usuarioId: string | null) => void): () => void {
+export function observarSessao(aoMudar: (usuarioId: string | null, sessaoId: string | null) => void): () => void {
   if (!supabase) return () => {};
   const { data } = supabase.auth.onAuthStateChange((_evento, sessao) => {
-    aoMudar(sessao?.user.id ?? null);
+    aoMudar(sessao?.user.id ?? null, sessao ? sessaoDoToken(sessao.access_token) : null);
   });
   return () => data.subscription.unsubscribe();
 }

@@ -433,11 +433,19 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   Login trocado em outra aba: a tela de convites guarda a sessão com que
   carregou e trava assim que a sessão do navegador muda (saída, ou outro
   login em qualquer aba; a renovação do token não conta), com "Continuar
-  com o login atual". Nenhuma ação da sessão anterior começa nem continua.
+  com o login atual", que recarrega a página. A trava é definitiva: nenhuma
+  ação da sessão anterior começa, e a resposta de uma que estava em
+  andamento (aceite, recusa, senha, link) não muda a tela, não recarrega a
+  lista nem avisa o painel. O painel também trata outra sessão do mesmo
+  login como troca: recarrega pela sessão nova.
   O link novo e a saída global da senha incerta vão presos à sessão da
-  tentativa: o link só sai para o e-mail dela, e a revogação usa o token
-  dela (`auth.admin.signOut(token, "global")`), nunca o que o navegador
-  tiver na hora; com o login já trocado, nada é revogado.
+  tentativa, guardada junto com o aviso (na tela de convites e no painel):
+  o link só sai para o e-mail dela, e a revogação usa o token dela
+  (`auth.admin.signOut(token, "global")`), nunca o que o navegador tiver
+  na hora; com o login já trocado, nada é revogado. Depois da revogação, a
+  sessão guardada no navegador só é apagada se ainda for a da tentativa,
+  numa leitura e remoção síncronas (sem o `signOut` local do SDK, que
+  leria a sessão corrente): um login gravado por outra aba no meio fica.
   Na senha incerta, a tela oferece conferir de novo (consulta a prova, sem
   reenviar a senha; só a prova no banco libera) e pedir um link novo (link
   mágico para `/painel/convites`, sem criar conta, porque o do convite é

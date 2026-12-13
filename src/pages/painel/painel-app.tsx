@@ -104,6 +104,8 @@ type Estado =
       tentouDeNovo?: true;
       /** Senha incerta: o link novo sendo enviado, ou a falha ao enviar. */
       enviandoLink?: true;
+      /** Senha incerta: a sessão da tentativa (o link e a saída vão por ela). */
+      sessaoId?: string;
       erroDoLink?: string;
     }
   | { fase: "pronto"; academias: AcademiaDoMembro[] };
@@ -115,6 +117,7 @@ export const PainelApp: React.FC = () => {
   // usuário, ou de antes de sair) é descartada.
   const geracao = useRef(0);
   const usuarioAtual = useRef<string | null | undefined>(undefined);
+  const sessaoAtual = useRef<string | null | undefined>(undefined);
   // Usuário que a tentativa do formulário está gravando agora: o SIGNED_IN
   // dele é da própria tentativa, não de outra aba.
   const publicando = useRef<string | null>(null);
@@ -148,7 +151,10 @@ export const PainelApp: React.FC = () => {
     const minha = ++geracao.current;
     return senhaSemResposta()
       .then(async (senha): Promise<Estado | null> => {
-        if (senha === "incerta") return { fase: "sessao_pendente", incerto: true };
+        if (senha === "incerta") {
+          const sessaoId = (await idDaSessao().catch(() => null)) ?? undefined;
+          return { fase: "sessao_pendente", incerto: true, ...(sessaoId ? { sessaoId } : {}) };
+        }
         // Aceite desta aba sem desfecho (a página recarregou com ele a
         // caminho): repetir o aceite decide, antes de ler as academias.
         const aceite = await aceiteNaAba();
@@ -246,11 +252,13 @@ export const PainelApp: React.FC = () => {
       if (!falta) return resolvida();
       const fim = await concluirRenovacao(falta);
       if (fim === "ok") return resolvida();
+      const sessaoId = fim === "incerto" && !falta.academiaId ? await idDaSessao().catch(() => null) : null;
       if (minha === geracao.current) {
         setEstado({
           fase: "sessao_pendente",
           academiaId: falta.academiaId,
           ...(fim === "incerto" ? { conviteId: falta.conviteId, incerto: true as const } : {}),
+          ...(sessaoId ? { sessaoId } : {}),
         });
       }
       return false;
@@ -264,14 +272,21 @@ export const PainelApp: React.FC = () => {
   // papel e menu do usuário anterior.
   useEffect(
     () =>
-      observarSessao((usuarioId) => {
+      observarSessao((usuarioId, sessaoId) => {
         const anterior = usuarioAtual.current;
+        const sessaoAnterior = sessaoAtual.current;
         usuarioAtual.current = usuarioId;
-        if (anterior === undefined || anterior === usuarioId) return;
+        sessaoAtual.current = sessaoId;
+        if (anterior === undefined) return;
+        // Outra sessão do mesmo login (link novo aberto em outra aba) também
+        // conta: a pendência e a gravação da sessão anterior não são dela.
+        const outraSessao = sessaoAnterior !== undefined && sessaoAnterior !== sessaoId;
+        if (anterior === usuarioId && !outraSessao) return;
         if (usuarioId !== null && usuarioId === publicando.current) return;
         // Qualquer outra mudança (saída, ou entrada em outra aba) invalida a
         // carga e a tentativa de login em andamento.
         geracao.current++;
+        gravacao.current = null;
         // A sessão da saída que falhou não é mais a deste aparelho.
         saidaFalhou.current = false;
         if (usuarioId === null) {
@@ -419,28 +434,28 @@ export const PainelApp: React.FC = () => {
   }
 
   if (estado.fase === "sessao_pendente") {
-    const { academiaId, conviteId, incerto } = estado;
+    const { academiaId, conviteId, incerto, sessaoId } = estado;
     // Senha com a resposta perdida e sem prova: a tentativa pode ainda chegar
     // ao banco. Conferir de novo (só a prova no banco libera), ou a saída
     // global (que derruba a sessão dela) com o link de novo.
     const senhaIncerta = incerto && !academiaId;
     // O link do convite já foi usado: manda um novo e só então sai de todos
     // os aparelhos. Sem o link, fica aqui com o erro.
-    // Tudo pela sessão do clique: o link vai para o e-mail dela e a saída
-    // global revoga só ela (e as do mesmo login), nunca outro login.
+    // Tudo pela sessão da tentativa (guardada na pendência): o link vai para
+    // o e-mail dela e a saída global revoga só ela (e as do mesmo login).
     const pedirLinkNovo = async () => {
       const minha = ++geracao.current;
-      setEstado({ fase: "sessao_pendente", incerto: true, enviandoLink: true });
-      const sessao = (await idDaSessao().catch(() => null)) ?? undefined;
-      const res = sessao
-        ? await enviarLinkNovo(sessao)
-        : { sucesso: false as const, mensagem: "Não foi possível enviar o link. Verifique a conexão e tente de novo." };
+      const daSessao = sessaoId ? { sessaoId } : {};
+      setEstado({ fase: "sessao_pendente", incerto: true, enviandoLink: true, ...daSessao });
+      const res = sessaoId
+        ? await enviarLinkNovo(sessaoId)
+        : { sucesso: false as const, mensagem: "Não foi possível enviar o link. Recarregue a página e tente de novo." };
       if (minha !== geracao.current) return;
       if (!res.sucesso) {
-        setEstado({ fase: "sessao_pendente", incerto: true, erroDoLink: res.mensagem });
+        setEstado({ fase: "sessao_pendente", incerto: true, erroDoLink: res.mensagem, ...daSessao });
         return;
       }
-      await sairDeTodos(avisoDoLinkNovo(res.email), sessao);
+      await sairDeTodos(avisoDoLinkNovo(res.email), sessaoId);
     };
     const tentarDeNovo = () => {
       const minha = ++geracao.current;
@@ -453,7 +468,12 @@ export const PainelApp: React.FC = () => {
           return;
         }
         // Conferida e gravada, só falta a renovação: deixa de ser incerta.
-        setEstado({ fase: "sessao_pendente", academiaId, ...(fim === "incerto" ? { conviteId, incerto } : {}), tentouDeNovo: true });
+        setEstado({
+          fase: "sessao_pendente",
+          academiaId,
+          ...(fim === "incerto" ? { conviteId, incerto, ...(sessaoId ? { sessaoId } : {}) } : {}),
+          tentouDeNovo: true,
+        });
       });
     };
     return (
