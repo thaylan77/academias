@@ -163,13 +163,50 @@ async function vinculosValendo(academiaId?: string): Promise<boolean> {
  * basta, a confirmação vem do banco. Até 4 tentativas, com 1 segundo entre
  * elas. A tela pode chamar de novo sem repetir a senha nem o aceite.
  */
+// Senha gravada nesta sessão com a renovação ainda por fazer, guardada no
+// navegador (sobrevive à recarga): a carga do painel só abre depois de uma
+// renovação que dê certo, mesmo sem vínculo aceito por convite (o banco não
+// teria o que contar). Chave por sessão, com o horário no valor.
+const PREFIXO_RENOVAR = "honorteam:renovar-depois-da-senha:";
+function marcarRenovacao(sessaoId: string) {
+  try {
+    localStorage.setItem(PREFIXO_RENOVAR + sessaoId, String(Date.now()));
+  } catch {
+    /* sem armazenamento: o banco ainda pede a renovação dos vínculos */
+  }
+}
+function esquecerRenovacao(sessaoId: string) {
+  try {
+    localStorage.removeItem(PREFIXO_RENOVAR + sessaoId);
+  } catch {
+    /* nada a apagar */
+  }
+}
+function renovacaoPendente(sessaoId: string): boolean {
+  try {
+    // As de outras sessões, antigas, saem.
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const chave = localStorage.key(i);
+      if (!chave?.startsWith(PREFIXO_RENOVAR) || chave === PREFIXO_RENOVAR + sessaoId) continue;
+      if (antiga(Number(localStorage.getItem(chave)))) localStorage.removeItem(chave);
+    }
+    return localStorage.getItem(PREFIXO_RENOVAR + sessaoId) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export async function renovarSessao(academiaId?: string): Promise<boolean> {
   if (!supabase) return false;
   for (let tentativa = 0; tentativa < TENTATIVAS_DE_RENOVAR; tentativa++) {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
       const { error } = await supabase.auth.refreshSession();
-      if (!error && (await vinculosValendo(academiaId))) return true;
+      if (!error && (await vinculosValendo(academiaId))) {
+        const atual = await sessaoDoToken().catch(() => null);
+        if (atual) esquecerRenovacao(atual.sessaoId);
+        return true;
+      }
     } catch {
       /* tenta de novo */
     }
@@ -194,6 +231,23 @@ export async function renovarSeFaltar(): Promise<boolean> {
   // Sem sessão não há o que renovar: a carga segue para o login.
   const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
   if (!erroSessao && !sessao?.session) return true;
+  // Senha gravada nesta sessão sem a renovação confirmada: renova antes de
+  // tudo (até 2 vezes); sem conseguir, o painel pede para atualizar.
+  const atual = await sessaoDoToken().catch(() => null);
+  if (atual && renovacaoPendente(atual.sessaoId)) {
+    let renovou = false;
+    for (let tentativa = 0; tentativa < 2 && !renovou; tentativa++) {
+      if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
+      try {
+        const { error } = await supabase.auth.refreshSession();
+        renovou = !error;
+      } catch {
+        /* tenta de novo */
+      }
+    }
+    if (!renovou) return false;
+    esquecerRenovacao(atual.sessaoId);
+  }
   for (let tentativa = 0; tentativa < 3; tentativa++) {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
@@ -416,6 +470,7 @@ export async function pendenciaDaSenha(): Promise<{ sessaoId: string | null } | 
 export async function senhaResolvida(sessaoEsperada?: string): Promise<boolean> {
   const prova = await provaDaSessao();
   if (!prova || (sessaoEsperada && prova.sessaoId !== sessaoEsperada)) return false;
+  marcarRenovacao(prova.sessaoId);
   for (const m of marcasDaSenha()) if (m.sessaoId === prova.sessaoId) esquecerMarca(m.sessaoId, m.operacao);
   return true;
 }
@@ -453,6 +508,8 @@ export async function senhaGravada(
   const prova = await provaDaSessao();
   if (!prova) return null;
   if (sessaoId && prova.sessaoId !== sessaoId) return "trocada";
+  // Com a prova, a senha desta sessão está gravada: falta renovar.
+  marcarRenovacao(prova.sessaoId);
   esquecerMarca(prova.sessaoId, operacao);
   return prova.operacao === operacao ? "desta" : "outra";
 }
@@ -518,7 +575,9 @@ export async function definirSenha(senha: string, sessaoDaTela?: string): Promis
   } catch {
     return { ...falha(null), operacao, sessaoId };
   }
-  // Gravada: a tentativa terminou. Falta renovar (aqui, ou na próxima carga).
+  // Gravada: a tentativa terminou. Falta renovar (aqui, ou na próxima carga,
+  // que exige a renovação antes de abrir).
+  marcarRenovacao(sessaoId);
   esquecerMarca(sessaoId, operacao);
   // A senha já está gravada: uma falha na renovação não a desfaz.
   return { sucesso: true, sessaoRenovada: await renovarSessao() };

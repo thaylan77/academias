@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usarPainel } from "./contexto";
-import { usuarioDaSessao } from "../../lib/painel";
+import { listarMinhasAcademias, usuarioDaSessao } from "../../lib/painel";
 import {
   ConvitePendente,
   Membro,
@@ -40,7 +40,15 @@ const ROTULO_PAPEL: Record<PapelEquipe, string> = {
 
 const MSG_CONVITE_CRIADO = "Convite criado. Se o e-mail não chegar em alguns minutos, reenvie.";
 
-type Dados = { membros: Membro[]; convites: ConvitePendente[]; eu: string | null };
+// `permissao`: papel e assinatura relidos a cada carga (o contexto do painel
+// pode estar desatualizado: trial vencido, papel trocado em outra sessão).
+// null: não deu para reler, ou o vínculo não vale mais; o quadro fica só leitura.
+type Dados = {
+  membros: Membro[];
+  convites: ConvitePendente[];
+  eu: string | null;
+  permissao: { papel: string; ativa: boolean } | null;
+};
 
 // Aviso preso a uma linha do quadro (um membro, um convite ou o "Convidar" de um grupo).
 type Aviso = { linha: string; tipo: "ok" | "erro"; texto: string };
@@ -65,8 +73,11 @@ export const EquipeSecao: React.FC = () => {
   // Trava síncrona: dois cliques antes do próximo render não disparam duas ações.
   const emAndamento = useRef(false);
 
-  const gere = podeGerirEquipe(academia.papel, academia.ativa);
-  const pode = (papelDoAlvo: string) => gere && podeAgirSobre(academia.papel, papelDoAlvo);
+  const permissao = dados && dados !== "erro" ? dados.permissao : null;
+  // O papel relido do servidor; sem ele, nenhuma escrita (gere falso).
+  const papelAtual = (permissao?.papel ?? academia.papel) as typeof academia.papel;
+  const gere = !!permissao && podeGerirEquipe(papelAtual, permissao.ativa);
+  const pode = (papelDoAlvo: string) => gere && podeAgirSobre(papelAtual, papelDoAlvo);
 
   // Com `manterSeFalhar` (recarga depois de uma ação), uma falha não troca o
   // quadro já carregado pelo erro: só avisa no topo.
@@ -74,15 +85,20 @@ export const EquipeSecao: React.FC = () => {
     async (manterSeFalhar = false) => {
       const minha = ++geracao.current;
       try {
-        const [membros, convites, eu] = await Promise.all([
+        const [membros, convites, eu, minhas] = await Promise.all([
           listarEquipe(academia.academia_id),
           listarConvitesPendentes(academia.academia_id),
           usuarioDaSessao(),
+          listarMinhasAcademias(),
         ]);
-        if (minha === geracao.current) setDados({ membros, convites, eu });
+        const vinculo = minhas.find((a) => a.academia_id === academia.academia_id);
+        const permissao = vinculo ? { papel: vinculo.papel, ativa: vinculo.ativa } : null;
+        if (minha === geracao.current) setDados({ membros, convites, eu, permissao });
       } catch {
         if (minha !== geracao.current) return;
         if (manterSeFalhar) {
+          // Sem a releitura, as permissões podem ter mudado: só leitura.
+          setDados((d) => (d && d !== "erro" ? { ...d, permissao: null } : d));
           setAviso({ linha: "geral", tipo: "erro", texto: "Não foi possível atualizar a lista. Recarregue a página." });
         } else {
           setDados("erro");
@@ -155,7 +171,7 @@ export const EquipeSecao: React.FC = () => {
   const presentes = new Set<string>([
     ...dados.membros.filter((m) => m.papel !== "totem").map((m) => `membro:${m.user_id}`),
     ...dados.convites.map((c) => `convite:${c.id}`),
-    ...(gere ? papeisQueAtribui(academia.papel).map((p) => `convidar:${p}`) : []),
+    ...(gere ? papeisQueAtribui(papelAtual).map((p) => `convidar:${p}`) : []),
   ]);
   const avisoNoTopo = aviso && !presentes.has(aviso.linha) ? aviso : null;
 
@@ -203,7 +219,7 @@ export const EquipeSecao: React.FC = () => {
             key={m.papel}
             alvo={alvo}
             atual={m.papel as PapelEquipe}
-            opcoes={papeisQueAtribui(academia.papel)}
+            opcoes={papeisQueAtribui(papelAtual)}
             ocupado={ocupado}
             aoVoltar={() => setAberta(null)}
             aoSalvar={(papel) =>
@@ -282,7 +298,7 @@ export const EquipeSecao: React.FC = () => {
     );
   };
 
-  const atribui = papeisQueAtribui(academia.papel);
+  const atribui = papeisQueAtribui(papelAtual);
 
   return (
     <div>

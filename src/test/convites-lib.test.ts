@@ -605,6 +605,29 @@ describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)",
     await expect(semResposta).resolves.toBe(false);
   });
 
+  it("senha gravada com a renovação perdida (conta sem vínculo por convite): a carga seguinte renova antes de abrir", async () => {
+    localStorage.clear();
+    falso.token.valor = tokenCom({ session_id: "s1" });
+    falso.invoke.mockReset().mockResolvedValue({ data: { ok: true }, error: null });
+    falso.refresh.mockResolvedValue({ error: new Error("rede") });
+    const salvando = definirSenha("senha-forte-1");
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(await salvando).toEqual({ sucesso: true, sessaoRenovada: false });
+
+    // Recarga: o banco não vê o que renovar, mas a senha desta sessão pede.
+    falso.rpc.mockReset().mockResolvedValue({ data: false, error: null });
+    const semRenovar = renovarSeFaltar();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(semRenovar).resolves.toBe(false);
+
+    falso.refresh.mockReset().mockResolvedValue({ error: null });
+    await expect(renovarSeFaltar()).resolves.toBe(true);
+    expect(falso.refresh).toHaveBeenCalledTimes(1);
+    // Renovada, não pede de novo.
+    await expect(renovarSeFaltar()).resolves.toBe(true);
+    expect(falso.refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("renovação que não chega (sem conexão): false, para o painel pedir a atualização", async () => {
     falso.rpc.mockResolvedValue({ data: true, error: null });
     falso.refresh.mockRejectedValue(new Error("rede"));

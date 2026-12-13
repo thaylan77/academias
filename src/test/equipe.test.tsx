@@ -27,6 +27,7 @@ const CONVITES: lib.ConvitePendente[] = [
 function montar(papel: PapelPainel, eu = "u-dono", ativa = true) {
   vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue(eu);
   const academia: AcademiaDoMembro = { academia_id: "acad-a", nome: "A", slug: "a", papel, ativa, fuso: "America/Fortaleza" };
+  vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([academia]);
   render(
     <PainelContexto.Provider value={{ academia, item: null, abrir: vi.fn() }}>
       <EquipeSecao />
@@ -201,5 +202,43 @@ describe("Painel: equipe", () => {
 
     await waitFor(() => expect(screen.getByText(/Não foi possível atualizar a lista/)).toBeInTheDocument());
     expect(await grupo("Professores")).toHaveTextContent("carla@x.test");
+  });
+
+  it("permissões relidas ao entrar: trial vencido ou papel rebaixado em outra sessão escondem as ações", async () => {
+    vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("u-dono");
+    const academia: AcademiaDoMembro = { academia_id: "acad-a", nome: "A", slug: "a", papel: "dono", ativa: true, fuso: "America/Fortaleza" };
+    const minhas = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([{ ...academia, ativa: false }]);
+    const { unmount } = render(
+      <PainelContexto.Provider value={{ academia, item: null, abrir: vi.fn() }}>
+        <EquipeSecao />
+      </PainelContexto.Provider>
+    );
+    await grupo("Professores");
+    expect(screen.queryByRole("button", { name: /Convidar/ })).not.toBeInTheDocument();
+    unmount();
+
+    // Dono que virou admin: não age sobre donos nem convida dono.
+    minhas.mockResolvedValue([{ ...academia, papel: "admin" }]);
+    render(
+      <PainelContexto.Provider value={{ academia, item: null, abrir: vi.fn() }}>
+        <EquipeSecao />
+      </PainelContexto.Provider>
+    );
+    await grupo("Professores");
+    expect(screen.queryByRole("button", { name: "+ Convidar dono" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Convidar professor/ })).toBeInTheDocument();
+  });
+
+  it("sem conseguir reler as permissões, o quadro abre só para leitura", async () => {
+    vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("u-dono");
+    const academia: AcademiaDoMembro = { academia_id: "acad-a", nome: "A", slug: "a", papel: "dono", ativa: true, fuso: "America/Fortaleza" };
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+    render(
+      <PainelContexto.Provider value={{ academia, item: null, abrir: vi.fn() }}>
+        <EquipeSecao />
+      </PainelContexto.Provider>
+    );
+    await grupo("Professores");
+    expect(screen.queryByRole("button", { name: /Convidar/ })).not.toBeInTheDocument();
   });
 });

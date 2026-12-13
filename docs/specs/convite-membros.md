@@ -430,6 +430,12 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   removido o banco não conta. Se o banco ainda pede renovação depois
   disso, ou não responde (sem conexão), o painel pede para atualizar a
   sessão antes de abrir: não abre com a lista incompleta.
+  Senha gravada nesta sessão (resposta, ou prova achada depois) deixa no
+  navegador a marca de renovação pendente da sessão, que só sai com uma
+  renovação que dê certo. Na carga, essa marca faz renovar antes da
+  pergunta ao banco, mesmo sem vínculo aceito por convite (por exemplo, o
+  dono por onboarding no primeiro convite); sem renovar, o painel pede
+  para atualizar a sessão.
   Login trocado em outra aba: a tela de convites guarda a sessão com que
   carregou e trava assim que a sessão do navegador muda (saída, ou outro
   login em qualquer aba; a renovação do token não conta), com "Continuar
@@ -530,7 +536,10 @@ Implementado na issue #102:
   inativos e convites vencidos ou sem efeito). O convite pendente aparece no
   grupo do papel dele. "+ Convidar <papel>" fica no fim de cada grupo e abre
   o e-mail na própria linha. O totem aparece só para consulta. Academia
-  suspensa mostra o quadro sem nenhuma ação. Reenviar e "Convidar de novo"
+  suspensa mostra o quadro sem nenhuma ação. O papel e a assinatura que
+  decidem as ações são relidos do servidor a cada carga do quadro (ao
+  entrar e depois de cada ação, inclusive recusada), não os do contexto do
+  painel; sem conseguir reler, o quadro fica só para leitura. Reenviar e "Convidar de novo"
   chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
   pendente).
 - **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
