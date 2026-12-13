@@ -586,12 +586,10 @@ export async function enviarLinkPara(email: string): Promise<ResultadoDoLink> {
 /**
  * Pedido de link de acesso sem sessão (login do painel, convites sem
  * sessão). Não cria conta, e a resposta não diz se o e-mail tem conta: a
- * recusa do Auth para um endereço sem conta (400, 404 ou 422) conta como
- * enviado. O resto (limite, tempo esgotado, conexão, erro do servidor)
+ * recusa do Auth para um endereço sem conta (código `otp_disabled`: sem
+ * conta e sem criar) conta como enviado. O resto (limite, tempo esgotado, conexão, erro do servidor)
  * aparece como falha, para a pessoa tentar de novo.
  */
-const RECUSAS_SEM_CONTA = [400, 404, 422];
-
 export async function pedirLinkDeAcesso(email: string): Promise<{ sucesso: true } | { sucesso: false; mensagem: string }> {
   if (!supabase) return { sucesso: false, mensagem: MSG_LINK };
   try {
@@ -603,7 +601,7 @@ export async function pedirLinkDeAcesso(email: string): Promise<{ sucesso: true 
     if (error.status === 429) {
       return { sucesso: false, mensagem: "Muitos pedidos seguidos. Espere um minuto e peça o link de novo." };
     }
-    return RECUSAS_SEM_CONTA.includes(error.status ?? 0) ? { sucesso: true } : { sucesso: false, mensagem: MSG_LINK };
+    return (error as { code?: string }).code === "otp_disabled" ? { sucesso: true } : { sucesso: false, mensagem: MSG_LINK };
   } catch {
     return { sucesso: false, mensagem: MSG_LINK };
   }

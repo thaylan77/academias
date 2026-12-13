@@ -467,8 +467,9 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   recarregada ou fechada), o login do painel e a tela sem sessão de
   `/painel/convites` oferecem "Receber um link de acesso": o e-mail
   digitado recebe um link para `/painel/convites`, sem criar conta, e a
-  resposta é a mesma com ou sem conta para o endereço (só o limite de
-  envios, o tempo esgotado e a falha de conexão ou do servidor aparecem,
+  resposta é a mesma com ou sem conta para o endereço (a recusa
+  `otp_disabled` do Auth, endereço sem conta, conta como enviado; o limite de
+  envios e qualquer outra recusa ou falha aparecem,
   para tentar de novo).
 
 **Dependência de ambiente:** o SMTP padrão do Supabase só entrega para os

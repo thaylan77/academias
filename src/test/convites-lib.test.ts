@@ -256,8 +256,13 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
       email: "ana@a.test",
       options: { shouldCreateUser: false, emailRedirectTo: window.location.origin + "/painel/convites" },
     });
-    falso.otp.mockResolvedValueOnce({ error: { status: 422, message: "Signups not allowed for otp" } });
+    falso.otp.mockResolvedValueOnce({ error: { status: 422, code: "otp_disabled", message: "Signups not allowed for otp" } });
     expect(await pedirLinkDeAcesso("ninguem@a.test")).toEqual({ sucesso: true });
+    // Mesmo status, outro motivo (login por e-mail desligado): não foi enviado.
+    falso.otp.mockResolvedValueOnce({ error: { status: 422, code: "email_provider_disabled", message: "Email logins are disabled" } });
+    expect(await pedirLinkDeAcesso("ana@a.test")).toMatchObject({ sucesso: false });
+    falso.otp.mockResolvedValueOnce({ error: { status: 400, code: "validation_failed" } });
+    expect(await pedirLinkDeAcesso("ana@a.test")).toMatchObject({ sucesso: false });
     falso.otp.mockResolvedValueOnce({ error: { status: 429 } });
     expect(await pedirLinkDeAcesso("ana@a.test")).toEqual({ sucesso: false, mensagem: expect.stringMatching(/Espere um minuto/) });
     falso.otp.mockResolvedValueOnce({ error: { status: 408 } });
