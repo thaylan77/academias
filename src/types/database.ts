@@ -798,6 +798,9 @@ isOneToOne: false
                            },
 "vincular_meu_cadastro_aluno":
 { Args: Record<PropertyKey, never>; Returns: number
+                           },
+"vinculo_espera_prova":
+{ Args: Record<PropertyKey, never>; Returns: boolean
                            }
           }
           Enums: {
