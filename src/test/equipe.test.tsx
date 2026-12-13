@@ -202,6 +202,22 @@ describe("Painel: equipe", () => {
 
     await waitFor(() => expect(screen.getByText(/Não foi possível atualizar a lista/)).toBeInTheDocument());
     expect(await grupo("Professores")).toHaveTextContent("carla@x.test");
+    // Falha passageira: a lista fica, mas só para leitura.
+    expect(screen.queryByRole("button", { name: /Convidar/ })).not.toBeInTheDocument();
+  });
+
+  it("admin rebaixado em outra sessão: a recusa sem_permissao da releitura tira e-mails e convites da tela", async () => {
+    vi.spyOn(lib, "convidar").mockResolvedValue({ sucesso: true });
+    montar("admin", "u-admin");
+
+    const prof = await grupo("Professores");
+    vi.spyOn(lib, "listarEquipe").mockRejectedValue({ message: "sem permissão", hint: "sem_permissao" });
+    fireEvent.click(within(prof).getByRole("button", { name: /^Reenviar o convite de ana/ }));
+
+    expect(await screen.findByText(/Você não tem mais acesso à equipe desta academia/)).toBeInTheDocument();
+    expect(screen.queryByText("carla@x.test")).not.toBeInTheDocument();
+    expect(screen.queryByText(/ana@x.test/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Recarregar o painel" })).toBeInTheDocument();
   });
 
   it("permissões relidas ao entrar: trial vencido ou papel rebaixado em outra sessão escondem as ações", async () => {
@@ -229,16 +245,26 @@ describe("Painel: equipe", () => {
     expect(screen.getByRole("button", { name: /Convidar professor/ })).toBeInTheDocument();
   });
 
-  it("sem conseguir reler as permissões, o quadro abre só para leitura", async () => {
+  it("vínculo que não lê mais a equipe (ausente ou rebaixado a professor): nada da equipe na tela", async () => {
     vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("u-dono");
     const academia: AcademiaDoMembro = { academia_id: "acad-a", nome: "A", slug: "a", papel: "dono", ativa: true, fuso: "America/Fortaleza" };
-    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+    const minhas = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+    const { unmount } = render(
+      <PainelContexto.Provider value={{ academia, item: null, abrir: vi.fn() }}>
+        <EquipeSecao />
+      </PainelContexto.Provider>
+    );
+    expect(await screen.findByText(/Você não tem mais acesso à equipe/)).toBeInTheDocument();
+    expect(screen.queryByText("carla@x.test")).not.toBeInTheDocument();
+    unmount();
+
+    minhas.mockResolvedValue([{ ...academia, papel: "professor" }]);
     render(
       <PainelContexto.Provider value={{ academia, item: null, abrir: vi.fn() }}>
         <EquipeSecao />
       </PainelContexto.Provider>
     );
-    await grupo("Professores");
-    expect(screen.queryByRole("button", { name: /Convidar/ })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Você não tem mais acesso à equipe/)).toBeInTheDocument();
+    expect(screen.queryByText("carla@x.test")).not.toBeInTheDocument();
   });
 });

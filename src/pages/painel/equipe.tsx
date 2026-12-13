@@ -43,6 +43,9 @@ const MSG_CONVITE_CRIADO = "Convite criado. Se o e-mail não chegar em alguns mi
 // `permissao`: papel e assinatura relidos a cada carga (o contexto do painel
 // pode estar desatualizado: trial vencido, papel trocado em outra sessão).
 // null: não deu para reler, ou o vínculo não vale mais; o quadro fica só leitura.
+// Papéis que leem a equipe (equipe_da_academia: dono e admin).
+const PAPEIS_QUE_LEEM = ["dono", "admin"];
+
 type Dados = {
   membros: Membro[];
   convites: ConvitePendente[];
@@ -65,7 +68,9 @@ const acaoTexto =
 
 export const EquipeSecao: React.FC = () => {
   const { academia } = usarPainel();
-  const [dados, setDados] = useState<Dados | "erro" | null>(null);
+  // "sem_acesso": o servidor negou a leitura (papel rebaixado, vínculo
+  // desativado): nada da equipe fica na tela.
+  const [dados, setDados] = useState<Dados | "erro" | "sem_acesso" | null>(null);
   const [aberta, setAberta] = useState<Aberta>(null);
   const [aviso, setAviso] = useState<Aviso | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -73,7 +78,7 @@ export const EquipeSecao: React.FC = () => {
   // Trava síncrona: dois cliques antes do próximo render não disparam duas ações.
   const emAndamento = useRef(false);
 
-  const permissao = dados && dados !== "erro" ? dados.permissao : null;
+  const permissao = dados && dados !== "erro" && dados !== "sem_acesso" ? dados.permissao : null;
   // O papel relido do servidor; sem ele, nenhuma escrita (gere falso).
   const papelAtual = (permissao?.papel ?? academia.papel) as typeof academia.papel;
   const gere = !!permissao && podeGerirEquipe(papelAtual, permissao.ativa);
@@ -93,12 +98,26 @@ export const EquipeSecao: React.FC = () => {
         ]);
         const vinculo = minhas.find((a) => a.academia_id === academia.academia_id);
         const permissao = vinculo ? { papel: vinculo.papel, ativa: vinculo.ativa } : null;
-        if (minha === geracao.current) setDados({ membros, convites, eu, permissao });
-      } catch {
         if (minha !== geracao.current) return;
+        // Vínculo que não lê mais a equipe: descarta, como a recusa do servidor.
+        if (!permissao || !PAPEIS_QUE_LEEM.includes(permissao.papel)) {
+          setAberta(null);
+          setDados("sem_acesso");
+          return;
+        }
+        setDados({ membros, convites, eu, permissao });
+      } catch (erro) {
+        if (minha !== geracao.current) return;
+        // O servidor negou a leitura: nada da equipe fica na tela.
+        if ((erro as { hint?: unknown } | null)?.hint === "sem_permissao") {
+          setAberta(null);
+          setDados("sem_acesso");
+          return;
+        }
         if (manterSeFalhar) {
-          // Sem a releitura, as permissões podem ter mudado: só leitura.
-          setDados((d) => (d && d !== "erro" ? { ...d, permissao: null } : d));
+          // Falha passageira: a lista fica, mas só para leitura (as
+          // permissões podem ter mudado).
+          setDados((d) => (d && d !== "erro" && d !== "sem_acesso" ? { ...d, permissao: null } : d));
           setAviso({ linha: "geral", tipo: "erro", texto: "Não foi possível atualizar a lista. Recarregue a página." });
         } else {
           setDados("erro");
@@ -145,6 +164,21 @@ export const EquipeSecao: React.FC = () => {
 
   if (dados === null) {
     return <p className="text-sm text-zinc-500" role="status">Carregando a equipe...</p>;
+  }
+  if (dados === "sem_acesso") {
+    return (
+      <div className="space-y-3">
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>
+            Você não tem mais acesso à equipe desta academia. O seu papel pode ter mudado em outra sessão.
+          </AlertDescription>
+        </Alert>
+        {/* Recarregar relê o papel e o menu do painel. */}
+        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+          Recarregar o painel
+        </Button>
+      </div>
+    );
   }
   if (dados === "erro") {
     return (

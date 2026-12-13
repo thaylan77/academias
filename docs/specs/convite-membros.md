@@ -539,7 +539,10 @@ Implementado na issue #102:
   suspensa mostra o quadro sem nenhuma ação. O papel e a assinatura que
   decidem as ações são relidos do servidor a cada carga do quadro (ao
   entrar e depois de cada ação, inclusive recusada), não os do contexto do
-  painel; sem conseguir reler, o quadro fica só para leitura. Reenviar e "Convidar de novo"
+  painel. Falha passageira na releitura: o quadro fica só para leitura.
+  Recusa `sem_permissao` do servidor, ou vínculo que não lê mais a equipe
+  (ausente, ou papel fora de dono e admin): nenhum dado da equipe fica na
+  tela, só o aviso e "Recarregar o painel". Reenviar e "Convidar de novo"
   chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
   pendente).
 - **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
