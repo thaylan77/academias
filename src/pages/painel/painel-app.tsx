@@ -41,6 +41,7 @@ import { CobrancasSecao } from "./cobrancas";
 import { MatriculasSecao } from "./matriculas";
 import { GraduacoesSecao } from "./graduacoes";
 import { EquipeSecao } from "./equipe";
+import { PedirLinkDeAcesso } from "./pedir-link";
 import { ConvitesTela, ModoDeSair, RenovacaoQueFalta, concluirRenovacao } from "./convites";
 import { PainelContexto, PainelContextoValor } from "./contexto";
 
@@ -384,12 +385,18 @@ export const PainelApp: React.FC = () => {
   const recuperarSenha = (email: string, sessaoEsperada?: string) =>
     encerrar("global", undefined, sessaoEsperada, email);
   // Tela de login: reenviar o link que falhou depois da saída.
+  // A resposta só vale se nada assumiu o painel no meio (login pelo
+  // formulário, outra sessão): senão é descartada.
   const reenviarLink = async (email: string) => {
+    const minha = geracao.current;
     const link = await enviarLinkPara(email);
-    setEstado(
-      link.sucesso
-        ? { fase: "login", aviso: avisoDoLinkNovo(link.email) }
-        : { fase: "login", linkPara: email, erroDoLink: link.mensagem }
+    if (minha !== geracao.current) return;
+    setEstado((e) =>
+      e.fase !== "login"
+        ? e
+        : link.sucesso
+          ? { fase: "login", aviso: avisoDoLinkNovo(link.email) }
+          : { fase: "login", linkPara: email, erroDoLink: link.mensagem }
     );
   };
 
@@ -968,6 +975,9 @@ const LoginPainel: React.FC<{
               {entrando ? "Entrando..." : "Entrar"}
             </Button>
           </form>
+          <div className="mt-6 border-t border-zinc-800 pt-4">
+            <PedirLinkDeAcesso idBase="painel" />
+          </div>
         </CardContent>
       </Card>
     </div>

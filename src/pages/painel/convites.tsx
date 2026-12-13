@@ -28,6 +28,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Alert, AlertDescription } from "../../components/ui/alert";
+import { PedirLinkDeAcesso } from "./pedir-link";
 
 type Estado =
   | { fase: "carregando" }
@@ -408,8 +409,12 @@ export const ConvitesTela: React.FC<{
           Para ver e aceitar um convite, abra o link que chegou no seu e-mail. Ele entra direto nesta tela.
         </p>
         <p className="mt-2 text-sm text-zinc-500">
-          O link vale por pouco tempo. Se ele já venceu, peça à academia para reenviar o convite.
+          O link vale por pouco tempo. Se ele já venceu, peça à academia para reenviar o convite, ou receba um
+          link de acesso pelo e-mail do convite.
         </p>
+        <div className="mt-6">
+          <PedirLinkDeAcesso idBase="convites" />
+        </div>
       </Coluna>
     );
   }

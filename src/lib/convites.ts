@@ -583,6 +583,30 @@ export async function enviarLinkPara(email: string): Promise<ResultadoDoLink> {
   }
 }
 
+/**
+ * Pedido de link de acesso sem sessão (login do painel, convites sem
+ * sessão). Não cria conta, e a resposta não diz se o e-mail tem conta: a
+ * recusa do Auth para um endereço sem conta conta como enviado. Só o limite
+ * de envios e a falha de conexão aparecem.
+ */
+export async function pedirLinkDeAcesso(email: string): Promise<{ sucesso: true } | { sucesso: false; mensagem: string }> {
+  if (!supabase) return { sucesso: false, mensagem: MSG_LINK };
+  try {
+    const { error } = await supabase.auth.signInWithOtp({
+      email,
+      options: { shouldCreateUser: false, emailRedirectTo: `${window.location.origin}/painel/convites` },
+    });
+    if (!error) return { sucesso: true };
+    if (error.status === 429) {
+      return { sucesso: false, mensagem: "Muitos pedidos seguidos. Espere um minuto e peça o link de novo." };
+    }
+    const status = error.status ?? 0;
+    return status >= 400 && status < 500 ? { sucesso: true } : { sucesso: false, mensagem: MSG_LINK };
+  } catch {
+    return { sucesso: false, mensagem: MSG_LINK };
+  }
+}
+
 /** Recusas do aceite que não dizem se um aceite anterior deste convite gravou. */
 export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
 

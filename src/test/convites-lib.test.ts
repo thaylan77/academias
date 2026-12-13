@@ -58,6 +58,7 @@ import {
   definirSenha,
   enviarLinkNovo,
   enviarLinkPara,
+  pedirLinkDeAcesso,
   esquecerAceite,
   meuConviteAceito,
   MSG_LOGIN_TROCADO,
@@ -246,6 +247,23 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
     falso.otp.mockResolvedValue({ error: null });
     expect(await enviarLinkPara("ana@a.test")).toEqual({ sucesso: true, email: "ana@a.test" });
     expect(falso.otp).toHaveBeenCalledWith(expect.objectContaining({ email: "ana@a.test" }));
+  });
+
+  it("pedirLinkDeAcesso: sem conta para o e-mail responde como enviado; limite e conexão aparecem", async () => {
+    falso.otp.mockResolvedValueOnce({ error: null });
+    expect(await pedirLinkDeAcesso("ana@a.test")).toEqual({ sucesso: true });
+    expect(falso.otp).toHaveBeenCalledWith({
+      email: "ana@a.test",
+      options: { shouldCreateUser: false, emailRedirectTo: window.location.origin + "/painel/convites" },
+    });
+    falso.otp.mockResolvedValueOnce({ error: { status: 422, message: "Signups not allowed for otp" } });
+    expect(await pedirLinkDeAcesso("ninguem@a.test")).toEqual({ sucesso: true });
+    falso.otp.mockResolvedValueOnce({ error: { status: 429 } });
+    expect(await pedirLinkDeAcesso("ana@a.test")).toEqual({ sucesso: false, mensagem: expect.stringMatching(/Espere um minuto/) });
+    falso.otp.mockResolvedValueOnce({ error: { status: 0 } });
+    expect(await pedirLinkDeAcesso("ana@a.test")).toMatchObject({ sucesso: false });
+    falso.otp.mockRejectedValueOnce(new Error("rede"));
+    expect(await pedirLinkDeAcesso("ana@a.test")).toMatchObject({ sucesso: false });
   });
 
   it("falha de rede ou sessão sem e-mail: não envia", async () => {

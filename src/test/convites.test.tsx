@@ -32,6 +32,14 @@ describe("Painel: /painel/convites", () => {
     expect(await screen.findByText(/abra o link que chegou no seu e-mail/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
     expect(lib.listarMeusConvites).not.toHaveBeenCalled();
+
+    // Sem o link (venceu, ou a sessão caiu na senha incerta): pede um link de acesso.
+    const pedir = vi.spyOn(lib, "pedirLinkDeAcesso").mockResolvedValue({ sucesso: true });
+    fireEvent.click(screen.getByRole("button", { name: /Receber um link de acesso/ }));
+    fireEvent.change(screen.getByLabelText("E-mail do convite"), { target: { value: "ana@a.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar link" }));
+    expect(await screen.findByText(/Se houver uma conta com esse e-mail/)).toBeInTheDocument();
+    expect(pedir).toHaveBeenCalledWith("ana@a.test");
   });
 
   it("mostra o convite como frase, com a validade, e aceita", async () => {

@@ -462,7 +462,13 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   sessão viva com trava, a tentativa atrasada termina antes da saída ou é
   recusada, e não apaga o token de uso único do link novo (a gravação da
   senha apaga os da conta). Se o link falhar depois da saída, a tela de
-  login avisa e oferece reenviar para o mesmo e-mail.
+  login avisa e oferece reenviar para o mesmo e-mail (a resposta atrasada
+  do reenvio não desfaz um login feito no meio). Sem esse aviso (página
+  recarregada ou fechada), o login do painel e a tela sem sessão de
+  `/painel/convites` oferecem "Receber um link de acesso": o e-mail
+  digitado recebe um link para `/painel/convites`, sem criar conta, e a
+  resposta é a mesma com ou sem conta para o endereço (só o limite de
+  envios e a falha de conexão aparecem).
 
 **Dependência de ambiente:** o SMTP padrão do Supabase só entrega para os
 e-mails da equipe do projeto e tem limite baixo por hora. Para convidar

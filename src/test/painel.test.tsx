@@ -971,6 +971,42 @@ describe("Painel da equipe: convites", () => {
     expect(link.mock.calls).toEqual([["ana@a.test"], ["ana@a.test"]]);
   });
 
+  it("login do painel sem sessão (depois de recarregar, por exemplo): pede um link de acesso pelo e-mail, com resposta que não revela a conta", async () => {
+    const pedir = vi.spyOn(convites, "pedirLinkDeAcesso").mockResolvedValue({ sucesso: true });
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Receber um link de acesso/ }));
+    fireEvent.change(screen.getByLabelText("E-mail do convite"), { target: { value: " ana@a.test " } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar link" }));
+    expect(await screen.findByText(/Se houver uma conta com esse e-mail, o link chega em instantes/)).toBeInTheDocument();
+    expect(pedir).toHaveBeenCalledWith("ana@a.test");
+  });
+
+  it("reenvio do link que termina depois de um login: a resposta não leva de volta ao login", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValueOnce({ sessaoId: "s1" }).mockResolvedValue(null);
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
+    let reenvio: (r: { sucesso: true; email: string }) => void = () => {};
+    vi.spyOn(convites, "enviarLinkPara")
+      .mockResolvedValueOnce({ sucesso: false, mensagem: "Sem conexão." })
+      .mockImplementation(() => new Promise((r) => (reenvio = r)));
+    vi.spyOn(painel, "entrarNoPainel").mockResolvedValue({ sucesso: true, academias: [A], usuarioId: "ana" });
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reenviar o link" }));
+    fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "ana@a.test" } });
+    fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "senha" } });
+    fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
+    expect(await screen.findByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument();
+
+    await act(async () => reenvio({ sucesso: true, email: "ana@a.test" }));
+    expect(screen.getByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument();
+    expect(screen.queryByText("Painel da equipe")).not.toBeInTheDocument();
+  });
+
   it("senha incerta e depois Voltar: link novo que não sai mostra o erro e não sai", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
