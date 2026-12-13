@@ -133,8 +133,8 @@ describe("convites: senhaGravada (resposta perdida da concluir-senha)", () => {
     falso.rpc.mockReset();
   });
   /** Resposta de minha_prova_de_senha (o banco confere sessão, hash e definir_senha). */
-  const prova = (valida: boolean, operacao: string | null = null) =>
-    falso.rpc.mockResolvedValue({ data: [{ valida, operacao }], error: null });
+  const prova = (valida: boolean, operacao: string | null = null, sessao = "s1") =>
+    falso.rpc.mockResolvedValue({ data: [{ valida, operacao, sessao }], error: null });
 
   it("prova valendo desta operação: desta (consulta minha_prova_de_senha)", async () => {
     prova(true, "op1");
@@ -163,10 +163,18 @@ describe("convites: senhaGravada (resposta perdida da concluir-senha)", () => {
     expect(localStorage.getItem("honorteam:senha:s1:op1")).not.toBeNull();
   });
 
-  it("token sem session_id: sem prova, sem consultar", async () => {
-    falso.token.valor = tokenCom({});
-    expect(await senhaGravada("op1")).toBeNull();
+  it("login trocado em outra aba (o token é de outra sessão): trocada, sem consultar, e a marca fica", async () => {
+    localStorage.setItem("honorteam:senha:s0:op1", String(Date.now()));
+    expect(await senhaGravada("op1", "s0")).toBe("trocada");
     expect(falso.rpc).not.toHaveBeenCalled();
+    expect(localStorage.getItem("honorteam:senha:s0:op1")).not.toBeNull();
+  });
+
+  it("o banco leu outra sessão (o login mudou entre a leitura e a consulta): trocada, e a marca fica", async () => {
+    localStorage.setItem("honorteam:senha:s1:op1", String(Date.now()));
+    prova(true, "op1", "s2");
+    expect(await senhaGravada("op1", "s1")).toBe("trocada");
+    expect(localStorage.getItem("honorteam:senha:s1:op1")).not.toBeNull();
   });
 
   it("falha ao consultar o banco: erro (a tela trata como incerta)", async () => {
@@ -239,8 +247,8 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     falso.token.valor = tokenCom({ session_id: sessao, amr: [{ method: "otp", timestamp: LINK }] });
   };
   /** minha_prova_de_senha: a prova da sessão do token vale, com a operação. */
-  const comProva = (operacao?: string) =>
-    falso.rpc.mockResolvedValue({ data: [{ valida: true, operacao: operacao ?? null }], error: null });
+  const comProva = (operacao?: string, sessao = "s1") =>
+    falso.rpc.mockResolvedValue({ data: [{ valida: true, operacao: operacao ?? null, sessao }], error: null });
   const corpoDe = (chamada: unknown[]) => (chamada[1] as { body: { operacao: string } }).body;
   beforeEach(() => {
     localStorage.clear();
@@ -269,6 +277,35 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     falso.invoke.mockRejectedValue(new Error("rede"));
     expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: null, operacao: expect.any(String) });
     expect(marcas("s1")).toHaveLength(1);
+  });
+
+  it("envia com o token lido junto com a sessão; login trocado em outra aba ou sem sessão: não envia", async () => {
+    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: LINK }] });
+    falso.invoke.mockResolvedValue({ data: {}, error: null });
+    await definirSenha("senha-forte-1", "s1");
+    expect(falso.invoke.mock.calls[0][1]).toMatchObject({ headers: { Authorization: `Bearer ${falso.token.valor}` } });
+
+    falso.invoke.mockClear();
+    expect(await definirSenha("senha-forte-1", "s-da-tela")).toMatchObject({
+      sucesso: false,
+      hint: "sessao_trocada",
+      mensagem: expect.stringMatching(/O login mudou em outra aba/),
+    });
+    falso.semSessao.valor = true;
+    try {
+      expect(await definirSenha("senha-forte-1")).toMatchObject({ sucesso: false, hint: "sem_sessao" });
+    } finally {
+      falso.semSessao.valor = false;
+    }
+    expect(falso.invoke).not.toHaveBeenCalled();
+    expect(marcas("s1")).toEqual([]);
+  });
+
+  it("prova de outra sessão (login trocado) não resolve as marcas desta", async () => {
+    por("s1", "op1");
+    comProva("op9", "s2");
+    expect(await senhaSemResposta()).toBe("incerta");
+    expect(marcas("s1")).toEqual(["op1"]);
   });
 
   it("cada envio tem a sua operação e a sua marca: um não sobrescreve o outro", async () => {

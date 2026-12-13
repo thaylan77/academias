@@ -3,8 +3,10 @@
 --
 -- minha_prova_de_senha(): a prova de senha da sessão do token vale (é desta
 -- sessão, a senha atual é a comprovada e a marca definir_senha saiu)? Com a
--- operação que a gravou. Uma troca de senha fora do fluxo invalida a prova
--- sem limpar o app_metadata; só o banco confere o hash.
+-- operação que a gravou e a sessão do token lido (o front confere que é a
+-- sessão do envio: o login pode ter mudado em outra aba). Uma troca de
+-- senha fora do fluxo invalida a prova sem limpar o app_metadata; só o
+-- banco confere o hash.
 --
 -- sessao_precisa_renovar(): algum vínculo de equipe ativo deste login só
 -- não vale para o token por causa do horário dele (token emitido antes do
@@ -15,7 +17,7 @@
 -- Só leitura, e só do próprio login.
 
 create function public.minha_prova_de_senha()
-returns table (valida boolean, operacao text)
+returns table (valida boolean, operacao text, sessao uuid)
 language sql
 stable
 security definer
@@ -29,7 +31,7 @@ as $$
       from (select 1) x
       left join auth.users u on u.id = auth.uid()
   )
-  select p.valida, case when p.valida then p.operacao end from p
+  select p.valida, case when p.valida then p.operacao end, public.jwt_sessao() from p
 $$;
 
 revoke execute on function public.minha_prova_de_senha() from public, anon;

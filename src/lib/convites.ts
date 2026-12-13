@@ -22,7 +22,8 @@ export interface MeuConvite {
 
 export type SituacaoDaConta =
   | { sessao: false }
-  | { sessao: true; definirSenha: boolean };
+  /** `sessaoId`: a sessão do token que abriu a tela (a senha só vai por ela). */
+  | { sessao: true; definirSenha: boolean; sessaoId?: string };
 
 /**
  * Há sessão neste navegador? E a conta está marcada para definir senha?
@@ -44,7 +45,12 @@ export async function situacaoDaConta(): Promise<SituacaoDaConta> {
     throw erroUsuario;
   }
   if (!auth.user) return { sessao: false };
-  return { sessao: true, definirSenha: auth.user.app_metadata?.definir_senha === true };
+  const claims = claimsDoToken(data.session.access_token);
+  return {
+    sessao: true,
+    definirSenha: auth.user.app_metadata?.definir_senha === true,
+    ...(typeof claims?.session_id === "string" ? { sessaoId: claims.session_id } : {}),
+  };
 }
 
 export async function listarMeusConvites(): Promise<MeuConvite[]> {
@@ -91,6 +97,7 @@ const MENSAGEM_DO_HINT: Record<string, string> = {
   mfa_necessario: "Sua conta usa verificação em duas etapas. Conclua a verificação antes de definir a senha.",
   limite_tentativas: "Muitas tentativas. Espere 15 minutos e tente de novo.",
   sem_sessao: "Sua sessão terminou. Abra de novo o link do e-mail do convite.",
+  sessao_trocada: "O login mudou em outra aba. Recarregue a página para continuar com o login atual.",
   // aceite e recusa
   convite_invalido: "Este convite não vale mais. Peça um novo à academia.",
   ja_membro: "Você já faz parte da equipe desta academia.",
@@ -103,6 +110,9 @@ const MENSAGEM_DO_HINT: Record<string, string> = {
 function falha(hint: string | null): Extract<Resultado, { sucesso: false }> {
   return { sucesso: false, mensagem: (hint && MENSAGEM_DO_HINT[hint]) || MSG_FALHA, hint };
 }
+
+/** A recusa com a mensagem do código (para a tela decidir uma resposta perdida). */
+export const recusaComHint = (hint: string) => falha(hint);
 
 function hintDoPostgrest(error: { hint?: unknown } | null): string | null {
   return typeof error?.hint === "string" && error.hint ? error.hint : null;
@@ -279,11 +289,17 @@ function claimsDoToken(token: string): Record<string, unknown> | null {
 
 /** O session_id do token atual (a sessão que a concluir-senha trava). */
 async function idDaSessao(): Promise<string | null> {
+  return (await sessaoDoToken())?.sessaoId ?? null;
+}
+
+/** O token atual e o session_id dele, lidos juntos (o mesmo token). */
+async function sessaoDoToken(): Promise<{ token: string; sessaoId: string } | null> {
   if (!supabase) return null;
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
-  const claims = data.session ? claimsDoToken(data.session.access_token) : null;
-  return typeof claims?.session_id === "string" ? claims.session_id : null;
+  const token = data.session?.access_token;
+  const claims = token ? claimsDoToken(token) : null;
+  return token && typeof claims?.session_id === "string" ? { token, sessaoId: claims.session_id } : null;
 }
 
 // Senha enviada sem resposta definitiva, guardada no navegador para
@@ -360,18 +376,19 @@ export async function senhaSemResposta(): Promise<"incerta" | null> {
   // aqui (outra aba pode ter acabado de gravar a dela), a não ser as antigas.
   limparMarcasAntigas(sessaoId);
   if (!sessaoId || !marcasDaSenha().some((m) => m.sessaoId === sessaoId)) return null;
-  return (await senhaResolvida().catch(() => false)) ? null : "incerta";
+  return (await senhaResolvida(sessaoId).catch(() => false)) ? null : "incerta";
 }
 
 /**
  * Há uma prova de senha da sessão do token atual valendo? Com ela, o banco
  * recusa qualquer outra operação da sessão (senha_ja_definida): todas as
  * tentativas da sessão terminaram, e as marcas dela saem. Não depende das
- * marcas (navegador sem armazenamento).
+ * marcas (navegador sem armazenamento). `sessaoEsperada`: a prova só conta
+ * se for dessa sessão (o login pode ter mudado em outra aba).
  */
-export async function senhaResolvida(): Promise<boolean> {
+export async function senhaResolvida(sessaoEsperada?: string): Promise<boolean> {
   const prova = await provaDaSessao();
-  if (!prova) return false;
+  if (!prova || (sessaoEsperada && prova.sessaoId !== sessaoEsperada)) return false;
   for (const m of marcasDaSenha()) if (m.sessaoId === prova.sessaoId) esquecerMarca(m.sessaoId, m.operacao);
   return true;
 }
@@ -380,29 +397,35 @@ export async function senhaResolvida(): Promise<boolean> {
  * A prova de senha da sessão do token atual, conferida pelo banco
  * (minha_prova_de_senha): é desta sessão, a senha atual é a comprovada (uma
  * troca fora do fluxo a invalida sem limpar o app_metadata) e a marca
- * definir_senha saiu. Devolve a operação que a gravou (null se gravada sem
- * operação), ou null sem prova valendo.
+ * definir_senha saiu. Devolve a sessão do token que o banco leu (a da
+ * prova) e a operação que a gravou (null se gravada sem operação), ou null
+ * sem prova valendo.
  */
 async function provaDaSessao(): Promise<{ sessaoId: string; operacao: string | null } | null> {
   if (!supabase) return null;
-  const sessaoId = await idDaSessao();
-  if (!sessaoId) return null;
   const { data, error } = await supabase.rpc("minha_prova_de_senha");
   if (error) throw error;
   const prova = data?.[0];
-  return prova?.valida ? { sessaoId, operacao: prova.operacao ?? null } : null;
+  return prova?.valida && prova.sessao ? { sessaoId: prova.sessao, operacao: prova.operacao ?? null } : null;
 }
 
 /**
  * Depois de uma resposta perdida: o envio desta operação gravou a senha?
  * "desta": a prova é desta operação (a senha digitada vale); "outra": a
  * prova é de outra operação da mesma sessão (outra aba gravou a senha dela,
- * e o banco recusa esta enquanto aquela prova valer); null: sem prova, a
+ * e o banco recusa esta enquanto aquela prova valer); "trocada": o token
+ * atual é de outra sessão (o login mudou em outra aba), e a prova dele não
+ * diz nada sobre este envio; null: sem prova, a
  * tentativa pode ainda chegar. Com a prova, a marca desta operação sai.
  */
-export async function senhaGravada(operacao: string): Promise<"desta" | "outra" | null> {
+export async function senhaGravada(
+  operacao: string,
+  sessaoId?: string,
+): Promise<"desta" | "outra" | "trocada" | null> {
+  if (sessaoId && (await idDaSessao()) !== sessaoId) return "trocada";
   const prova = await provaDaSessao();
   if (!prova) return null;
+  if (sessaoId && prova.sessaoId !== sessaoId) return "trocada";
   esquecerMarca(prova.sessaoId, operacao);
   return prova.operacao === operacao ? "desta" : "outra";
 }
@@ -430,17 +453,29 @@ export async function confirmarAceite(academiaId: string): Promise<Resultado> {
   return { sucesso: true, sessaoRenovada: await renovarSessao(academiaId).catch(() => false) };
 }
 
-export async function definirSenha(senha: string): Promise<Resultado> {
+/**
+ * `sessaoDaTela`: a sessão que abriu o formulário. Se o login mudou em outra
+ * aba, nada é enviado (sessao_trocada): a senha digitada era para a conta da
+ * tela. O envio vai com o token lido junto com o session_id, e não com o que
+ * o cliente tiver na hora.
+ */
+export async function definirSenha(senha: string, sessaoDaTela?: string): Promise<Resultado> {
   if (!supabase) return falha(null);
+  const atual = await sessaoDoToken().catch(() => null);
+  if (!atual) return falha("sem_sessao");
+  if (sessaoDaTela && atual.sessaoId !== sessaoDaTela) return falha("sessao_trocada");
+  const sessaoId = atual.sessaoId;
   // Marca antes do envio: se a resposta se perder (ou a página recarregar
   // no meio), a sessão segue sem gravar outra senha.
   // A operação deste envio vai com a senha e fica na prova: depois de uma
   // resposta perdida, só a prova desta operação dá a senha por gravada.
   const operacao = crypto.randomUUID();
-  const sessaoId = await idDaSessao().catch(() => null);
-  if (sessaoId) marcar(sessaoId, operacao);
+  marcar(sessaoId, operacao);
   try {
-    const { error } = await supabase.functions.invoke("concluir-senha", { body: { senha, operacao } });
+    const { error } = await supabase.functions.invoke("concluir-senha", {
+      body: { senha, operacao },
+      headers: { Authorization: `Bearer ${atual.token}` },
+    });
     if (error) {
       const hint = await hintDaFuncao(error);
       // Só uma recusa que garante que nada foi gravado encerra a tentativa.
@@ -448,16 +483,16 @@ export async function definirSenha(senha: string): Promise<Resultado> {
       // da gravação) e código desconhecido contam como resposta perdida.
       if (hint && RECUSAS_DA_SENHA.includes(hint)) {
         // Só a marca desta tentativa (a sessão capturada antes do envio).
-        if (sessaoId) esquecerMarca(sessaoId, operacao);
+        esquecerMarca(sessaoId, operacao);
         return falha(hint);
       }
-      return { ...falha(null), operacao };
+      return { ...falha(null), operacao, sessaoId };
     }
   } catch {
-    return { ...falha(null), operacao };
+    return { ...falha(null), operacao, sessaoId };
   }
   // Gravada: a tentativa terminou. Falta renovar (aqui, ou na próxima carga).
-  if (sessaoId) esquecerMarca(sessaoId, operacao);
+  esquecerMarca(sessaoId, operacao);
   // A senha já está gravada: uma falha na renovação não a desfaz.
   return { sucesso: true, sessaoRenovada: await renovarSessao() };
 }

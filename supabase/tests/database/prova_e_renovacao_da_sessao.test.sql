@@ -43,13 +43,13 @@ select ok(has_function_privilege('authenticated', 'public.minha_prova_de_senha()
 -- minha_prova_de_senha
 select pg_temp.como('e8a00000-0000-4000-8000-0000000006b1', (select depois from __t));
 set local role authenticated;
-select is((select row(valida, operacao)::text from public.minha_prova_de_senha()),
-  '(t,op-da-sessao)', 'prova desta sessão valendo: válida, com a operação');
+select is((select row(valida, operacao, sessao)::text from public.minha_prova_de_senha()),
+  '(t,op-da-sessao,e8a00000-0000-4000-8000-0000000006b1)', 'prova desta sessão valendo: válida, com a operação e a sessão do token');
 reset role;
 select pg_temp.como('e8a00000-0000-4000-8000-0000000006b0', (select depois from __t));
 set local role authenticated;
-select is((select row(valida, operacao)::text from public.minha_prova_de_senha()),
-  '(f,)', 'prova de outra sessão: não vale, sem operação');
+select is((select row(valida, operacao, sessao)::text from public.minha_prova_de_senha()),
+  '(f,,e8a00000-0000-4000-8000-0000000006b0)', 'prova de outra sessão: não vale, sem operação, com a sessão do token');
 reset role;
 
 -- sessao_precisa_renovar

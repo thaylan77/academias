@@ -408,7 +408,8 @@ export const PainelApp: React.FC = () => {
   if (estado.fase === "sessao_pendente") {
     const { academiaId, conviteId, incerto } = estado;
     // Senha com a resposta perdida e sem prova: a tentativa pode ainda chegar
-    // ao banco. Só a saída global (que derruba a sessão dela) e o link de novo.
+    // ao banco. Conferir de novo (só a prova no banco libera), ou a saída
+    // global (que derruba a sessão dela) com o link de novo.
     const senhaIncerta = incerto && !academiaId;
     // O link do convite já foi usado: manda um novo e só então sai de todos
     // os aparelhos. Sem o link, fica aqui com o erro.
@@ -444,15 +445,19 @@ export const PainelApp: React.FC = () => {
             {incerto
               ? academiaId
                 ? "A conexão caiu durante o aceite do convite, e não deu para saber se ele foi gravado. O painel abre depois de tentar de novo."
-                : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Peça um link novo: ele chega no seu e-mail, e esta sessão termina em todos os aparelhos."
+                : "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada. Com a conexão de volta, confira de novo. Se a senha não aparecer, peça um link novo: ele chega no seu e-mail, e esta sessão termina em todos os aparelhos."
               : academiaId
                 ? "O convite foi aceito, mas a sua sessão ainda não foi atualizada. O painel abre depois disso."
                 : "A sua sessão ainda não foi atualizada depois da senha ou do convite. O painel abre depois disso."}
           </p>
           {estado.erroDoLink && <p className="mt-2 text-sm text-red-400">{estado.erroDoLink}</p>}
-          {estado.tentouDeNovo && !senhaIncerta && (
+          {estado.tentouDeNovo && (
             <p className="mt-2 text-sm text-red-400">
-              {incerto ? "A conexão ainda não voltou. Tente de novo em instantes." : "Ainda não foi possível atualizar a sessão."}
+              {senhaIncerta
+                ? "A senha ainda não aparece como salva. Confira de novo em instantes, ou peça um link novo."
+                : incerto
+                  ? "A conexão ainda não voltou. Tente de novo em instantes."
+                  : "Ainda não foi possível atualizar a sessão."}
             </p>
           )}
           {!senhaIncerta && (
@@ -463,7 +468,10 @@ export const PainelApp: React.FC = () => {
         </div>
         <div className="flex justify-center gap-3 mt-6">
           {senhaIncerta ? (
-            <Button onClick={pedirLinkNovo} disabled={estado.enviandoLink}>Receber um link novo</Button>
+            <>
+              <Button onClick={pedirLinkNovo} disabled={estado.enviandoLink}>Receber um link novo</Button>
+              <Button variant="outline" onClick={tentarDeNovo} disabled={estado.enviandoLink}>Conferir de novo</Button>
+            </>
           ) : (
             <>
               <Button onClick={tentarDeNovo}>{incerto ? "Tentar de novo" : "Atualizar a sessão"}</Button>

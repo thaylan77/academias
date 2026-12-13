@@ -888,12 +888,13 @@ describe("Painel da equipe: convites", () => {
     const antes = listar.mock.calls.length;
 
     voltarPara("/painel/alpha");
-    expect(await screen.findByText(/Peça um link novo/)).toBeInTheDocument();
+    expect(await screen.findByText(/peça um link novo/i)).toBeInTheDocument();
     expect(prova).toHaveBeenCalled();
     expect(listar.mock.calls.length).toBe(antes);
     expect(renovar).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Voltar aos convites" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Tentar de novo|Conferir de novo/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Conferir de novo" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Receber um link novo" }));
     await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
@@ -973,6 +974,22 @@ describe("Painel da equipe: convites", () => {
     expect(screen.getByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
   });
 
+  it("senha incerta no painel: Conferir de novo sem prova continua travado; com a prova, abre", async () => {
+    const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "senhaSemResposta").mockResolvedValueOnce("incerta").mockResolvedValue(null);
+    const resolvida = vi.spyOn(convites, "senhaResolvida").mockResolvedValueOnce(false).mockResolvedValue(true);
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Conferir de novo" }));
+    expect(await screen.findByText(/A senha ainda não aparece como salva/)).toBeInTheDocument();
+    expect(listar).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Conferir de novo" }));
+    expect(await screen.findByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument();
+    expect(resolvida).toHaveBeenCalledTimes(2);
+  });
+
   it("recarregada com a senha desta sessão sem resposta: o painel não abre e só oferece o link novo", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
@@ -994,7 +1011,7 @@ describe("Painel da equipe: convites", () => {
     await screen.findByText(/A conexão caiu ao salvar a senha/);
 
     voltarPara("/painel/alpha");
-    expect(await screen.findByText(/Peça um link novo/)).toBeInTheDocument();
+    expect(await screen.findByText(/peça um link novo/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Receber um link novo" })).toBeInTheDocument();
     expect(listar).not.toHaveBeenCalled();
   });
@@ -1022,7 +1039,7 @@ describe("Painel da equipe: convites", () => {
     abrir("/painel/alpha");
     render(<PainelApp />);
 
-    expect(await screen.findByText(/Peça um link novo/)).toBeInTheDocument();
+    expect(await screen.findByText(/peça um link novo/i)).toBeInTheDocument();
     expect(renovar).not.toHaveBeenCalled();
     expect(listar).not.toHaveBeenCalled();
   });

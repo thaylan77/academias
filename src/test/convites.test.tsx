@@ -68,7 +68,7 @@ describe("Painel: /painel/convites", () => {
     fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Senha salva."));
-    expect(definir).toHaveBeenCalledWith("senha-forte-1");
+    expect(definir).toHaveBeenCalledWith("senha-forte-1", undefined);
     expect(screen.queryByRole("heading", { name: "Crie sua senha" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeEnabled();
   });
@@ -357,8 +357,63 @@ describe("Painel: /painel/convites", () => {
     await salvar();
     expect(await screen.findByText(/Senha salva, mas a sua sessão ainda não foi atualizada/)).toBeInTheDocument();
     expect(definir).toHaveBeenCalledTimes(1);
-    expect(prova).toHaveBeenCalledWith("op1");
+    expect(prova).toHaveBeenCalledWith("op1", undefined);
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
+  });
+
+  it("a senha vai só pela sessão que abriu a tela", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s-da-tela" });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(lib.recusaComHint("sessao_trocada"));
+    montar();
+
+    await salvar();
+    expect(await screen.findByText(/O login mudou em outra aba/)).toBeInTheDocument();
+    expect(definir).toHaveBeenCalledWith("senha-forte-1", "s-da-tela");
+  });
+
+  it("senha com a resposta perdida e o login trocado em outra aba: pede para recarregar, sem dar a senha por salva", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({ ...perdida, sessaoId: "s1" });
+    const prova = vi.spyOn(lib, "senhaGravada").mockResolvedValue("trocada");
+    const renovar = vi.spyOn(lib, "renovarSessao");
+    montar();
+
+    await salvar();
+    expect(await screen.findByText(/O login mudou em outra aba/)).toBeInTheDocument();
+    expect(prova).toHaveBeenCalledWith("op1", "s1");
+    expect(renovar).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Senha salva/)).not.toBeInTheDocument();
+  });
+
+  it("senha incerta: Conferir de novo, sem reenviar; sem prova continua travada, com a prova desta operação dá por salva", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue({ ...perdida, sessaoId: "s1" });
+    const prova = vi.spyOn(lib, "senhaGravada").mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue("desta");
+    vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
+    montar();
+
+    await salvar();
+    fireEvent.click(await screen.findByRole("button", { name: "Conferir de novo" }));
+    expect(await screen.findByText(/A senha ainda não aparece como salva/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Conferir de novo" }));
+    expect(await screen.findByText(/Senha salva/)).toBeInTheDocument();
+    expect(screen.queryByText(/A conexão caiu ao salvar a senha/)).not.toBeInTheDocument();
+    expect(prova.mock.calls).toEqual([["op1", "s1"], ["op1", "s1"], ["op1", "s1"]]);
+    expect(definir).toHaveBeenCalledTimes(1);
+  });
+
+  it("senha incerta herdada (sem a operação): Conferir de novo libera com uma prova desta sessão", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
+    vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    const resolvida = vi.spyOn(lib, "senhaResolvida").mockResolvedValue(true);
+    vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Conferir de novo" }));
+    expect(await screen.findByText(/Senha salva/)).toBeInTheDocument();
+    expect(resolvida).toHaveBeenCalledWith("s1");
   });
 
   it("senha com a resposta perdida e a prova de outra operação (outra aba criou a senha): avisa e tira o formulário", async () => {
@@ -402,7 +457,7 @@ describe("Painel: /painel/convites", () => {
 
     await salvar();
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
-    expect(screen.getByText(/Peça um link novo/)).toBeInTheDocument();
+    expect(screen.getByText(/peça um link novo/i)).toBeInTheDocument();
     expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();

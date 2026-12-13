@@ -15,6 +15,7 @@ import {
   recusarConvite,
   renovarSeFaltar,
   renovarSessao,
+  recusaComHint,
   senhaGravada,
   senhaResolvida,
   senhaSemResposta,
@@ -31,7 +32,7 @@ type Estado =
   | { fase: "carregando" }
   | { fase: "erro" }
   | { fase: "sem_sessao" }
-  | { fase: "pronto"; definirSenha: boolean; convites: MeuConvite[] };
+  | { fase: "pronto"; definirSenha: boolean; convites: MeuConvite[]; sessaoId?: string };
 
 // Aviso preso a um convite, ao formulário da senha ou ao topo da tela
 // ("geral": também os de convites que saíram da lista).
@@ -46,12 +47,13 @@ const DIA_E_MES = new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "lon
 // "senha_incerta": a resposta da senha se perdeu e a prova não apareceu. A
 // tentativa pode ainda chegar ao banco e sobrescrever uma senha nova: esta
 // sessão não grava outra, nem depois de recarregar a página (a marca fica no
-// navegador). A tela só oferece um link novo, que sai de todos os aparelhos
-// (a saída global derruba a sessão da tentativa).
+// navegador). A tela oferece conferir de novo (só a prova no banco libera)
+// e um link novo, que sai de todos os aparelhos (a saída global derruba a
+// sessão da tentativa). `operacao` e `sessaoId`: o envio desta montagem.
 // `nome` falta quando a pendência veio de uma montagem anterior da tela.
 type Pendente =
   | { tipo: "senha" }
-  | { tipo: "senha_incerta" }
+  | { tipo: "senha_incerta"; operacao?: string; sessaoId?: string }
   | { tipo: "aceite"; academiaId: string; nome?: string }
   | { tipo: "incerto"; academiaId: string; conviteId: string; nome?: string };
 
@@ -182,7 +184,12 @@ export const ConvitesTela: React.FC<{
     try {
       const conta = await situacaoDaConta();
       const novo: Estado = conta.sessao
-        ? { fase: "pronto", definirSenha: conta.definirSenha, convites: await listarMeusConvites() }
+        ? {
+            fase: "pronto",
+            definirSenha: conta.definirSenha,
+            convites: await listarMeusConvites(),
+            ...(conta.sessaoId ? { sessaoId: conta.sessaoId } : {}),
+          }
         : { fase: "sem_sessao" };
       const conferir = conta.sessao && !herdadaCorrendo.current;
       // Senha desta sessão sem resposta (antes de recarregar, ou em outra aba)
@@ -378,63 +385,101 @@ export const ConvitesTela: React.FC<{
       setAviso({ linha: c.convite_id, tipo: "erro", texto: res.mensagem });
     });
 
+  // Resposta perdida da senha: decide pela prova no banco. "desta": salva
+  // (renova); "outra": outra aba desta sessão criou a senha; "trocada": o
+  // login mudou em outra aba. null: ainda sem prova (a tentativa pode chegar).
+  const decidirSenhaPerdida = async (operacao: string, sessaoId?: string): Promise<Resultado | null> => {
+    const gravada = await senhaGravada(operacao, sessaoId).catch(() => null);
+    if (gravada === null) return null;
+    if (gravada === "desta") return { sucesso: true, sessaoRenovada: await renovarSessao().catch(() => false) };
+    return recusaComHint(gravada === "outra" ? "senha_ja_definida" : "sessao_trocada");
+  };
+
+  // Desfecho definitivo da senha (resposta, ou prova conferida).
+  const aplicarSenha = (res: Resultado) => {
+    if (res.sucesso) {
+      // Descarta qualquer carga em andamento, que ainda veria a marca antiga.
+      geracao.current++;
+      setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: false } : e));
+      if (!res.sessaoRenovada) {
+        setPendente({ tipo: "senha" });
+        return;
+      }
+      setPendente(null);
+      setAviso({
+        linha: "geral",
+        tipo: "ok",
+        texto: convites.length ? "Senha salva. Agora é só aceitar o convite." : "Senha salva.",
+      });
+      return;
+    }
+    if (tratarSemSessao(res)) return;
+    if (res.hint === "senha_ja_definida") {
+      // Outra aba desta sessão criou a senha: a conta já tem senha.
+      geracao.current++;
+      setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: false } : e));
+      setAviso({ linha: "geral", tipo: "erro", texto: res.mensagem });
+      return;
+    }
+    setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
+  };
+
   const salvarSenha = (senha: string) =>
     executar(async () => {
       let res!: Resultado;
-      let incerta = false;
+      let incerta = null as Extract<Pendente, { tipo: "senha_incerta" }> | null;
       await gravando(async () => {
-        res = await definirSenha(senha);
+        // Só pela sessão que abriu a tela: com o login trocado em outra aba,
+        // nada é enviado (sessao_trocada).
+        res = await definirSenha(senha, estado.sessaoId);
         // Resposta perdida: só a prova desta operação (gravada junto com a
         // senha) confirma. A prova de outra operação da sessão (outra aba)
         // encerra esta como recusada. Sem prova, a tentativa pode ainda
         // chegar ao banco, e nada nesta sessão a ordena contra outra senha:
         // não se repete nem se pede outra (senha_incerta).
         if (!res.sucesso && res.hint === null && res.operacao) {
-          const gravada = await senhaGravada(res.operacao).catch(() => null);
-          if (gravada === null) {
-            incerta = true;
+          const decidido = await decidirSenhaPerdida(res.operacao, res.sessaoId);
+          if (decidido === null) {
+            incerta = { tipo: "senha_incerta", operacao: res.operacao, ...(res.sessaoId ? { sessaoId: res.sessaoId } : {}) };
             return { incerto: true };
           }
-          res =
-            gravada === "desta"
-              ? { sucesso: true, sessaoRenovada: await renovarSessao().catch(() => false) }
-              : {
-                  sucesso: false,
-                  hint: "senha_ja_definida",
-                  mensagem: "A senha desta sessão já foi criada em outra aba. Use a senha criada lá.",
-                };
+          res = decidido;
         }
         return res.sucesso && !res.sessaoRenovada ? {} : null;
       });
       if (incerta) {
-        if (viva.current) setPendente({ tipo: "senha_incerta" });
+        if (viva.current) setPendente(incerta);
         return;
       }
-      if (res.sucesso) {
-        // Descarta qualquer carga em andamento, que ainda veria a marca antiga.
-        geracao.current++;
-        setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: false } : e));
-        if (!res.sessaoRenovada) {
-          setPendente({ tipo: "senha" });
-          return;
+      aplicarSenha(res);
+    });
+
+  // Senha incerta: confere de novo a prova no banco, sem reenviar a senha.
+  // Sem a operação (pendência de outra montagem ou de antes de recarregar),
+  // qualquer prova valendo desta sessão encerra a incerteza (o banco recusa
+  // as outras operações enquanto ela vale).
+  const reconferirSenha = (p: Extract<Pendente, { tipo: "senha_incerta" }>) =>
+    executar(async () => {
+      let res = null as Resultado | null;
+      await gravando(async () => {
+        if (p.operacao) res = await decidirSenhaPerdida(p.operacao, p.sessaoId);
+        else if (await senhaResolvida(estado.sessaoId).catch(() => false)) {
+          res = { sucesso: true, sessaoRenovada: await renovarSessao().catch(() => false) };
         }
-        setPendente(null);
+        if (res === null) return { incerto: true };
+        return res.sucesso && !res.sessaoRenovada ? {} : null;
+      });
+      if (!viva.current) return;
+      if (res === null) {
         setAviso({
-          linha: "geral",
-          tipo: "ok",
-          texto: convites.length ? "Senha salva. Agora é só aceitar o convite." : "Senha salva.",
+          linha: "pendente",
+          tipo: "erro",
+          texto: "A senha ainda não aparece como salva. Confira de novo em instantes, ou peça um link novo.",
         });
         return;
       }
-      if (tratarSemSessao(res)) return;
-      if (res.hint === "senha_ja_definida") {
-        // Outra aba desta sessão criou a senha: a conta já tem senha.
-        geracao.current++;
-        setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: false } : e));
-        setAviso({ linha: "geral", tipo: "erro", texto: res.mensagem });
-        return;
-      }
-      setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
+      setPendente(null);
+      aplicarSenha(res);
     });
 
   // Senha incerta: o link do convite já foi usado. Manda um link novo e só
@@ -512,7 +557,7 @@ export const ConvitesTela: React.FC<{
       case "senha_incerta":
         return {
           frase: "A conexão caiu ao salvar a senha, e não deu para saber se ela foi gravada.",
-          nota: "Para não ficar com duas senhas em disputa, esta sessão não salva outra. Peça um link novo: ele chega no seu e-mail, e esta sessão termina em todos os aparelhos.",
+          nota: "Para não ficar com duas senhas em disputa, esta sessão não salva outra. Com a conexão de volta, confira de novo. Se a senha não aparecer, peça um link novo: ele chega no seu e-mail, e esta sessão termina em todos os aparelhos.",
         };
       case "aceite":
         return {
@@ -531,11 +576,16 @@ export const ConvitesTela: React.FC<{
     <div role="alert" className="mb-8 border-l-2 border-red-500 pl-4">
       <p className="text-sm text-zinc-200">{bloqueio.frase}</p>
       {pendente.tipo === "senha_incerta" ? (
-        aoSairDeTodos && (
-          <Button size="sm" variant="outline" className="mt-3" disabled={ocupado} onClick={pedirLinkNovo}>
-            Receber um link novo
+        <div className="mt-3 flex flex-wrap gap-3">
+          <Button size="sm" variant="outline" disabled={ocupado} onClick={() => reconferirSenha(pendente)}>
+            Conferir de novo
           </Button>
-        )
+          {aoSairDeTodos && (
+            <Button size="sm" variant="outline" disabled={ocupado} onClick={pedirLinkNovo}>
+              Receber um link novo
+            </Button>
+          )}
+        </div>
       ) : (
         <Button size="sm" variant="outline" className="mt-3" disabled={ocupado} onClick={() => retomar(pendente)}>
           {pendente.tipo === "incerto" ? "Tentar de novo" : "Atualizar a sessão"}

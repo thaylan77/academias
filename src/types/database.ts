@@ -745,7 +745,7 @@ isOneToOne: false
                            },
 "minha_prova_de_senha":
 { Args: Record<PropertyKey, never>; Returns: {
-              "operacao": string,"valida": boolean
+              "operacao": string,"sessao": string,"valida": boolean
             }[]
                            },
 "neutralizar_conta_nao_confirmada_interna":

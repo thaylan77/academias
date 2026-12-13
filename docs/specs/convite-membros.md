@@ -392,11 +392,17 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   a gravou: outra operação (outra aba, com outra senha) ou uma chamada sem
   operação (versão anterior da função) recebe `senha_ja_definida`, sem
   gravar. A senha atual repetida continua `senha_repetida`.
+  A senha vai só pela sessão que abriu a tela: o front lê o token e o
+  `session_id` juntos, envia com esse token e, se o login mudou em outra
+  aba, não envia (a tela pede para recarregar).
   Resposta perdida (sem código): o front pergunta ao banco
   (`minha_prova_de_senha`) se a prova da sessão do token vale (é desta
-  sessão, a senha atual é a comprovada e `definir_senha` saiu) e de qual
-  operação ela é. O `app_metadata` sozinho não basta: uma troca de senha
-  fora do fluxo invalida a prova sem limpá-lo. Prova desta operação: a senha está salva. Prova de outra operação: outra
+  sessão, a senha atual é a comprovada e `definir_senha` saiu), de qual
+  operação ela é e qual sessão o banco leu. O `app_metadata` sozinho não
+  basta: uma troca de senha fora do fluxo invalida a prova sem limpá-lo.
+  Sessão lida diferente da do envio (login trocado em outra aba): a tela
+  pede para recarregar, sem dar a senha por salva nem apagar a marca.
+  Prova desta operação: a senha está salva. Prova de outra operação: outra
   aba criou a senha, e esta tentativa não grava mais (a tela avisa, como
   em `senha_ja_definida`). Sem prova, a tentativa pode ainda chegar ao
   banco, então a sessão não grava outra senha, nem depois de recarregar a
@@ -424,7 +430,8 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   removido o banco não conta. Se o banco ainda pede renovação depois
   disso, ou não responde (sem conexão), o painel pede para atualizar a
   sessão antes de abrir: não abre com a lista incompleta.
-  Na senha incerta, a única saída é pedir um link novo (link
+  Na senha incerta, a tela oferece conferir de novo (consulta a prova, sem
+  reenviar a senha; só a prova no banco libera) e pedir um link novo (link
   mágico para `/painel/convites`, sem criar conta, porque o do convite é
   de uso único) e sair de todos os aparelhos (`signOut` global). Como a
   função exige a sessão viva com trava, a tentativa atrasada termina antes
