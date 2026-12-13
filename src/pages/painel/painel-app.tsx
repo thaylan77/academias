@@ -40,7 +40,7 @@ import { CobrancasSecao } from "./cobrancas";
 import { MatriculasSecao } from "./matriculas";
 import { GraduacoesSecao } from "./graduacoes";
 import { EquipeSecao } from "./equipe";
-import { ConvitesTela, RenovacaoQueFalta, concluirRenovacao } from "./convites";
+import { ConvitesTela, ModoDeSair, RenovacaoQueFalta, concluirRenovacao } from "./convites";
 import { PainelContexto, PainelContextoValor } from "./contexto";
 
 const ROTULO_PAPEL: Record<AcademiaDoMembro["papel"], string> = {
@@ -127,9 +127,9 @@ export const PainelApp: React.FC = () => {
   const [convitesPendentes, setConvitesPendentes] = useState(0);
   // Convite aceito: a tela espera a carga que abre a academia.
   const [abrindoAceita, setAbrindoAceita] = useState(false);
-  // Senha incerta na tela de convites (com a sessão da tentativa): o Sair do
-  // cabeçalho é a saída global presa a ela.
-  const [senhaIncertaNosConvites, setSenhaIncertaNosConvites] = useState<{ sessaoId: string | null } | null>(null);
+  // O Sair que a tela de convites pede para o cabeçalho (undefined: ela
+  // ainda não conferiu a senha).
+  const [modoDaTela, setModoDaTela] = useState<ModoDeSair | undefined>(undefined);
   const emConvites = ehCaminhoDeConvites(caminho);
   // Última gravação da tela de convites (senha, aceite, nova renovação), com o
   // login que a fez: ao sair da rota, o painel espera por ela.
@@ -417,21 +417,21 @@ export const PainelApp: React.FC = () => {
     const doLogin = usuarioAtual.current;
     const anterior = gravacao.current;
     // Senha incerta: Sair revoga as sessões pela da tentativa; sem saber qual
-    // é, não há Sair (o aviso da tela pede para recarregar ou o link novo).
-    // Vale a pendência que a tela achou ou a que a carga do painel já achou
-    // (a tela pode ainda estar carregando, ou ter falhado antes de conferir).
-    const doPainel =
+    // é, ou com uma ação em andamento, não há Sair. Decide a tela; enquanto
+    // ela não conferiu a senha, a pendência que a carga do painel achou.
+    const doPainel: ModoDeSair =
       estado.fase === "sessao_pendente" && estado.incerto && !estado.academiaId
-        ? { sessaoId: estado.sessaoId ?? null }
-        : null;
-    const incerta = senhaIncertaNosConvites ?? doPainel;
-    const sessaoIncerta = incerta?.sessaoId;
+        ? estado.sessaoId
+          ? { tipo: "global", sessaoId: estado.sessaoId }
+          : { tipo: "nenhum" }
+        : { tipo: "local" };
+    const modo = modoDaTela ?? doPainel;
     const aoSairDaRota = !logado
       ? undefined
-      : !incerta
+      : modo.tipo === "local"
         ? sair
-        : sessaoIncerta
-          ? () => void sairDeTodos(undefined, sessaoIncerta)
+        : modo.tipo === "global"
+          ? () => void sairDeTodos(undefined, modo.sessaoId)
           : undefined;
     return (
       <Moldura aoSair={aoSairDaRota}>
@@ -449,7 +449,7 @@ export const PainelApp: React.FC = () => {
             // confirmada: a tela nova espera por ela, sem começar outra.
             gravacaoAnterior={anterior && anterior.login === doLogin ? anterior.fim : undefined}
             aoSairDeTodos={sairDeTodos}
-            aoSenhaIncerta={setSenhaIncertaNosConvites}
+            aoModoDeSair={setModoDaTela}
             aoAceitar={(academiaId) => {
               if (usuarioAtual.current !== doLogin || saindo.current) return;
               gravacao.current = null;
