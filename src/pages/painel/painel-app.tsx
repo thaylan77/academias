@@ -434,8 +434,16 @@ export const PainelApp: React.FC = () => {
       return res;
     }
     if (!valida()) return null;
+    // A mesma verificação da carga do painel: sem a resposta do banco sobre
+    // a renovação (inclusive sem a função), o painel não abre.
+    const renovou = await renovarSeFaltar().catch(() => false);
+    if (!valida()) return null;
     const observado = usuarioAtual.current;
     if (observado !== undefined && observado !== res.usuarioId) return null;
+    if (!renovou) {
+      setEstado({ fase: "sessao_pendente" });
+      return res;
+    }
     setEstado({ fase: "pronto", academias: res.academias });
     return res;
   };

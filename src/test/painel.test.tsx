@@ -82,6 +82,24 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
     expect(window.location.pathname).toBe("/painel/alpha");
   });
 
+  it("login pelo formulário passa pela verificação de renovação: sem a resposta do banco, não abre a academia", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+    vi.spyOn(painel, "entrarNoPainel").mockResolvedValue({ sucesso: true, academias: [A], usuarioId: "user-a" });
+    // Carga inicial (sem sessão) segue; depois do login, o banco não responde
+    // sobre a renovação (por exemplo, sem a função: PGRST202).
+    const renovar = vi.spyOn(convites, "renovarSeFaltar").mockResolvedValueOnce(true).mockResolvedValue(false);
+    render(<PainelApp />);
+
+    await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "dono@a.test" } });
+    fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "segredo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
+
+    expect(await screen.findByText(/A sua sessão ainda não foi atualizada/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Academia Alpha" })).not.toBeInTheDocument();
+    expect(renovar).toHaveBeenCalledTimes(2);
+  });
+
   it("troca de academia sem sair, inclusive entrando pela guardada em /painel", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A, B]);
     localStorage.setItem("honorteam.painel.academia", "alpha");
