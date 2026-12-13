@@ -606,6 +606,14 @@ describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)",
     expect(falso.rpc).toHaveBeenCalledTimes(3);
   });
 
+  it("o banco pede renovação e o refresh nunca responde: o prazo vence e a carga termina em sessão pendente", async () => {
+    falso.rpc.mockResolvedValue({ data: true, error: null });
+    falso.refresh.mockImplementation(() => new Promise(() => {}));
+    const r = renovarSeFaltar();
+    await vi.runAllTimersAsync();
+    await expect(r).resolves.toBe(false);
+  });
+
   it("o banco diz que nada falta: não renova", async () => {
     precisa(false);
     await expect(renovarSeFaltar()).resolves.toBe(true);

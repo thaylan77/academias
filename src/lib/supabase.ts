@@ -20,6 +20,23 @@ const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || "";
 // esgotado, limite de requisições).
 const STATUS_PASSAGEIROS_NA_RENOVACAO = new Set([408, 429]);
 
+// Prazo do pedido de renovação ao Auth: pendurado, é abortado no transporte
+// (o auth-js trata como queda de rede, mantém a sessão e solta a trava dele).
+export const PRAZO_DA_RENOVACAO_MS = 15_000;
+
+function sinalComPrazo(original: AbortSignal | null | undefined, ms: number): AbortSignal {
+  const controle = new AbortController();
+  const relogio = setTimeout(() => controle.abort(new DOMException("prazo", "TimeoutError")), ms);
+  const repassar = () => {
+    clearTimeout(relogio);
+    controle.abort(original?.reason);
+  };
+  if (original?.aborted) repassar();
+  else original?.addEventListener("abort", repassar, { once: true });
+  controle.signal.addEventListener("abort", () => clearTimeout(relogio), { once: true });
+  return controle.signal;
+}
+
 function ehPedidoDeRenovacao(input: RequestInfo | URL): boolean {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   return url.includes("/auth/v1/token") && url.includes("grant_type=refresh_token");
@@ -34,14 +51,20 @@ function ehPedidoDeRenovacao(input: RequestInfo | URL): boolean {
  * e o totem ficaria sem credencial para se recuperar sozinho. Aqui essas
  * respostas da renovação viram 503, que a biblioteca trata como passageiro:
  * mantém a sessão e tenta de novo. Vale para a renovação pedida pelo app e
- * para a automática da biblioteca. Nenhum outro pedido é alterado.
+ * para a automática da biblioteca. A renovação também tem prazo
+ * (PRAZO_DA_RENOVACAO_MS): pendurada, é abortada. Nenhum outro pedido é
+ * alterado.
  */
 export async function fetchQuePreservaSessao(
   input: RequestInfo | URL,
   init?: RequestInit
 ): Promise<Response> {
-  const resposta = await fetch(input, init);
-  if (STATUS_PASSAGEIROS_NA_RENOVACAO.has(resposta.status) && ehPedidoDeRenovacao(input)) {
+  const renovacao = ehPedidoDeRenovacao(input);
+  const resposta = await fetch(
+    input,
+    renovacao ? { ...init, signal: sinalComPrazo(init?.signal, PRAZO_DA_RENOVACAO_MS) } : init
+  );
+  if (STATUS_PASSAGEIROS_NA_RENOVACAO.has(resposta.status) && renovacao) {
     return new Response(await resposta.text(), {
       status: 503,
       statusText: "Service Unavailable",

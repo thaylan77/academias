@@ -163,6 +163,30 @@ describe("fetchQuePreservaSessao", () => {
     expect(resposta.status).toBe(status);
   });
 
+  it("renovação pendurada: o pedido é abortado no prazo; outros pedidos seguem sem prazo", async () => {
+    vi.useFakeTimers();
+    try {
+      const sinais: (AbortSignal | undefined)[] = [];
+      vi.stubGlobal("fetch", vi.fn((_url: unknown, init?: RequestInit) => {
+        sinais.push(init?.signal ?? undefined);
+        return new Promise<Response>((_ok, falhou) => {
+          init?.signal?.addEventListener("abort", () => falhou(init.signal!.reason));
+        });
+      }));
+      const lib = await carregarLib();
+      const pedido = lib.fetchQuePreservaSessao(RENOVACAO, { method: "POST" });
+      const capturado = pedido.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(lib.PRAZO_DA_RENOVACAO_MS);
+      expect(await capturado).toBeTruthy();
+      expect(sinais[0]?.aborted).toBe(true);
+
+      void lib.fetchQuePreservaSessao(`${URL_PROJETO}/rest/v1/rpc/totem_turmas_agora`, { method: "POST" });
+      expect(sinais[1]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("429 fora da renovação (login por senha, RPC) não é alterado", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json(429, { msg: "limite" })));
     const lib = await carregarLib();

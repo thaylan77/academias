@@ -218,8 +218,7 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
   for (let tentativa = 0; tentativa < TENTATIVAS_DE_RENOVAR; tentativa++) {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
-      const { error } = await supabase.auth.refreshSession();
-      if (!error && (await vinculosValendo(academiaId))) {
+      if ((await refreshComPrazo()) && (await vinculosValendo(academiaId))) {
         const atual = await sessaoDoToken().catch(() => null);
         if (atual) esquecerRenovacao(atual.sessaoId);
         return true;
@@ -244,6 +243,24 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
  * antes de abrir. Sem sessão: true (o painel mostra o login).
  */
 const PRAZO_DA_VERIFICACAO_MS = 10_000;
+// Limite da renovação pedida pela carga do painel, além do prazo no
+// transporte (o auth-js repete pedidos que caem por rede): vencido, conta
+// como falha, e o painel oferece "Atualizar a sessão".
+const PRAZO_DO_REFRESH_MS = 45_000;
+
+async function refreshComPrazo(): Promise<boolean> {
+  if (!supabase) return false;
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    Promise.resolve(supabase.auth.refreshSession()).then(
+      (r) => !r.error,
+      () => false,
+    ),
+    new Promise<boolean>((ok) => {
+      relogio = setTimeout(() => ok(false), PRAZO_DO_REFRESH_MS);
+    }),
+  ]).finally(() => clearTimeout(relogio));
+}
 
 export async function renovarSeFaltar(): Promise<boolean> {
   if (!supabase) return true;
@@ -257,12 +274,7 @@ export async function renovarSeFaltar(): Promise<boolean> {
     let renovou = false;
     for (let tentativa = 0; tentativa < 2 && !renovou; tentativa++) {
       if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
-      try {
-        const { error } = await supabase.auth.refreshSession();
-        renovou = !error;
-      } catch {
-        /* tenta de novo */
-      }
+      renovou = await refreshComPrazo();
     }
     if (!renovou) return false;
     esquecerRenovacao(atual.sessaoId);
@@ -292,7 +304,7 @@ export async function renovarSeFaltar(): Promise<boolean> {
       // saber. A ordem de publicação (AGENTS.md) põe a migration antes do front.
       if (error) continue;
       if (data !== true) return true;
-      if (tentativa < 2) await supabase.auth.refreshSession();
+      if (tentativa < 2) await refreshComPrazo();
     } catch {
       /* tenta de novo */
     }
