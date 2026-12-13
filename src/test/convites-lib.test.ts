@@ -505,6 +505,21 @@ describe("convites: aceite a caminho guardado na aba (sessionStorage)", () => {
     falso.vinculos.mockReset().mockReturnValue([valendo("a")]);
   });
 
+  it("aceite gravado com o refresh falhando: a recarga renova antes de tudo, mesmo com o banco sem sessao_precisa_renovar", async () => {
+    falso.rpc.mockResolvedValueOnce({ data: null, error: null });
+    falso.refresh.mockResolvedValue({ error: { message: "rede" } });
+    expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: true, sessaoRenovada: false });
+    expect(await aceiteNaAba()).toBeNull();
+    expect(localStorage.getItem("honorteam:renovar-depois-da-senha:s1")).not.toBeNull();
+
+    // Recarga: o refresh volta, e o banco ainda não tem a função (PGRST202).
+    falso.refresh.mockReset().mockResolvedValue({ error: null });
+    falso.rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202", message: "not found" } });
+    await expect(renovarSeFaltar()).resolves.toBe(true);
+    expect(falso.refresh).toHaveBeenCalled();
+    expect(localStorage.getItem("honorteam:renovar-depois-da-senha:s1")).toBeNull();
+  });
+
   it("marca na aba antes da RPC (nada no localStorage); resposta perdida deixa; sucesso tira", async () => {
     let durante: string | null = null;
     falso.rpc.mockImplementationOnce(async () => {

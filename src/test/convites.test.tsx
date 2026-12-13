@@ -192,6 +192,24 @@ describe("Painel: /painel/convites", () => {
     expect(definir).toHaveBeenLastCalledWith("senha-forte-1", "s1");
   });
 
+  it("aceite recusado com academia_suspensa: as ações saem da linha, mesmo se a releitura falhar", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
+      sucesso: false,
+      hint: "academia_suspensa",
+      mensagem: "A assinatura desta academia está suspensa. Fale com a academia.",
+    });
+    montar();
+    const aceitar = await screen.findByRole("button", { name: /^Aceitar o convite/ });
+    vi.spyOn(lib, "listarMeusConvites").mockRejectedValue(new Error("rede"));
+    fireEvent.click(aceitar);
+
+    expect(await screen.findByText(/está suspensa. O convite só pode ser respondido/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Aceitar o convite/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Recusar o convite/ })).not.toBeInTheDocument();
+    expect(screen.getByText("A assinatura desta academia está suspensa. Fale com a academia.")).toBeInTheDocument();
+  });
+
   it("senha nova num login com senha (não pelo link): explica como entrar pelo link", async () => {
     vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, esperaProva: true });

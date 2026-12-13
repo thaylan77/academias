@@ -479,6 +479,10 @@ export const ConvitesTela: React.FC<{
         return;
       }
       if (tratarSemSessao(res)) return;
+      if (res.hint === "academia_suspensa") {
+        await suspensaNoBanco(c, res.mensagem);
+        return;
+      }
       if (res.hint === "senha_pendente") {
         geracao.current++;
         setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: true } : e));
@@ -492,11 +496,29 @@ export const ConvitesTela: React.FC<{
       setAviso({ linha: c.convite_id, tipo: "erro", texto: res.mensagem });
     });
 
+  // O banco confirmou a academia suspensa: as ações saem da linha antes de
+  // reler a lista, e ficam fora se a releitura falhar.
+  const suspensaNoBanco = async (c: MeuConvite, mensagem: string) => {
+    setRecusando(null);
+    geracao.current++;
+    setEstado((e) =>
+      e.fase === "pronto"
+        ? { ...e, convites: e.convites.map((x) => (x.academia_id === c.academia_id ? { ...x, academia_ativa: false } : x)) }
+        : e,
+    );
+    await carregar(true);
+    setAviso({ linha: c.convite_id, tipo: "erro", texto: mensagem });
+  };
+
   const recusar = (c: MeuConvite) =>
     executar(async () => {
       const res = await recusarConvite(c.convite_id);
       setRecusando(null);
       if (tratarSemSessao(res)) return;
+      if (!res.sucesso && res.hint === "academia_suspensa") {
+        await suspensaNoBanco(c, res.mensagem);
+        return;
+      }
       if (res.sucesso || res.hint === "convite_invalido") {
         await carregar(true);
         setAviso({

@@ -760,8 +760,11 @@ export async function aceitarConvite(conviteId: string, academiaId: string): Pro
   } catch {
     return { ...falha(null), sessaoId };
   }
-  // O convite já foi consumido: uma falha na renovação não o desfaz, e a
-  // renovação que faltar a carga do painel descobre pelo banco.
+  // O convite já foi consumido: uma falha na renovação não o desfaz. A marca
+  // de renovação (a mesma da senha) vai antes de tirar a do aceite: se a
+  // página recarregar antes de renovar, a carga do painel renova primeiro,
+  // sem depender do banco dizer o que falta.
+  if (sessaoId) marcarRenovacao(sessaoId);
   esquecerAceite(conviteId, sessaoId);
   return confirmarAceite(academiaId);
 }
