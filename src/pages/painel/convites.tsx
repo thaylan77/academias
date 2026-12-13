@@ -323,14 +323,15 @@ export const ConvitesTela: React.FC<{
   const { aoModoDeSair } = props;
   const sessaoDaSenhaIncerta = pendente?.tipo === "senha_incerta" ? (pendente.sessaoId ?? "") : undefined;
   const conferida = estado.fase !== "carregando" && estado.fase !== "erro";
-  const modo: "local" | "nenhum" | "global" | undefined =
-    sessaoDaSenhaIncerta !== undefined
+  // A senha a caminho vem antes da pendência: durante o Conferir de novo, a
+  // resposta pode resolver a incerteza.
+  const modo: "local" | "nenhum" | "global" | undefined = senhaACaminho
+    ? "nenhum"
+    : sessaoDaSenhaIncerta !== undefined
       ? sessaoDaSenhaIncerta
         ? "global"
         : "nenhum"
-      : senhaACaminho
-        ? "nenhum"
-        : conferida
+      : conferida
           ? "local"
           : undefined;
   useLayoutEffect(() => {
