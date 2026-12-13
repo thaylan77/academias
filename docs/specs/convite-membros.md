@@ -556,6 +556,12 @@ Implementado na issue #102:
   link de acesso do e-mail; login com senha recebe a orientação de entrar
   pelo link). Depois da senha, a sessão é renovada como no convite e o
   painel volta a abrir a academia. O painel sem equipe aponta esse caminho.
+- **Conta com MFA** (TOTP verificado): a `concluir-senha` recusa com
+  `mfa_necessario` enquanto a sessão está em `aal1`. A tela guarda a senha
+  digitada só na memória, pede "Código do app autenticador", verifica o
+  fator na sessão da tela (`challengeAndVerify`; com o login trocado em
+  outra aba, nada é verificado) e reenvia a mesma senha. Vale para a senha
+  do convite e para a senha nova do vínculo suspenso.
 - **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
   quer você na equipe como <papel>"). Com `app_metadata.definir_senha`, a
   senha vem como etapa 1 (pela `concluir-senha`) e o aceite fica desligado

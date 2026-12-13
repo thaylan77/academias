@@ -102,6 +102,39 @@ describe("Painel: /painel/convites", () => {
     expect(aoIrParaPainel).toHaveBeenCalled();
   });
 
+  it("conta com MFA: pede o código do app e reenvia a mesma senha depois da verificação", async () => {
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, esperaProva: true, sessaoId: "s1" });
+    const definir = vi.spyOn(lib, "definirSenha")
+      .mockResolvedValueOnce({ sucesso: false, hint: "mfa_necessario", mensagem: "x" })
+      .mockResolvedValueOnce({ sucesso: true, sessaoRenovada: true });
+    const verificar = vi.spyOn(lib, "verificarSegundoFator")
+      .mockResolvedValueOnce({ sucesso: false, mensagem: "Código inválido ou vencido." })
+      .mockResolvedValueOnce({ sucesso: true });
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    const campo = await screen.findByLabelText("Código do app autenticador");
+    fireEvent.change(campo, { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verificar e salvar a senha" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("6 números");
+    expect(verificar).not.toHaveBeenCalled();
+
+    fireEvent.change(campo, { target: { value: "000000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verificar e salvar a senha" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Código inválido"));
+    expect(definir).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText("Código do app autenticador"), { target: { value: "123 456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verificar e salvar a senha" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Senha salva. Seu acesso à equipe voltou."));
+    expect(verificar).toHaveBeenLastCalledWith("123456", "s1");
+    expect(definir).toHaveBeenLastCalledWith("senha-forte-1", "s1");
+  });
+
   it("senha nova num login com senha (não pelo link): explica como entrar pelo link", async () => {
     vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, esperaProva: true });

@@ -22,6 +22,7 @@ import {
   pendenciaDaSenha,
   situacaoDaConta,
   validarSenha,
+  verificarSegundoFator,
 } from "../../lib/convites";
 import { PAPEL_NA_FRASE } from "../../lib/equipe";
 import { Button } from "../../components/ui/button";
@@ -189,6 +190,9 @@ export const ConvitesTela: React.FC<{
   const [senhaACaminho, setSenhaACaminho] = useState(false);
   const [recusando, setRecusando] = useState<string | null>(null);
   const [pendente, definirPendente] = useState<Pendente | null>(null);
+  // Senha recusada por mfa_necessario: fica só na memória da tela até o
+  // código do app autenticador ser verificado, e então é reenviada.
+  const [senhaEsperandoFator, setSenhaEsperandoFator] = useState<string | null>(null);
   // Depois da trava, nada muda a tela (só a própria trava).
   const setEstado = useCallback((v: React.SetStateAction<Estado>) => {
     if (!loginTrocado.current) definirEstado(v);
@@ -549,8 +553,25 @@ export const ConvitesTela: React.FC<{
     setAviso({ linha: "senha", tipo: "erro", texto });
   };
 
-  const salvarSenha = (senha: string) =>
+  const salvarSenha = (senha: string) => executarSenha(() => gravarSenha(senha));
+
+  // Código do segundo fator: verifica na sessão da tela e reenvia a senha
+  // guardada, na mesma ação (os botões seguem travados).
+  const confirmarFator = (codigo: string) =>
     executarSenha(async () => {
+      const senha = senhaEsperandoFator;
+      if (senha === null) return;
+      const v = await verificarSegundoFator(codigo, estado.sessaoId);
+      if (!viva.current || loginTrocado.current) return;
+      if (!v.sucesso) {
+        setAviso({ linha: "fator", tipo: "erro", texto: v.mensagem });
+        return;
+      }
+      setSenhaEsperandoFator(null);
+      await gravarSenha(senha);
+    });
+
+  const gravarSenha = async (senha: string) => {
       let res!: Resultado;
       let incerta = null as Extract<Pendente, { tipo: "senha_incerta" }> | null;
       await gravando(async () => {
@@ -577,8 +598,13 @@ export const ConvitesTela: React.FC<{
         if (viva.current) setPendente(incerta);
         return;
       }
+      if (!res.sucesso && res.hint === "mfa_necessario") {
+        // Nada foi gravado: pede o código e reenvia a mesma senha.
+        if (viva.current) setSenhaEsperandoFator(senha);
+        return;
+      }
       aplicarSenha(res);
-    });
+  };
 
   // Senha incerta: confere de novo a prova no banco, sem reenviar a senha.
   // Sem a operação (pendência de outra montagem ou de antes de recarregar),
@@ -727,6 +753,17 @@ export const ConvitesTela: React.FC<{
     </div>
   );
 
+  // Com o segundo fator pedido, o código no lugar do formulário da senha.
+  const formDaSenha =
+    senhaEsperandoFator !== null ? (
+      <FormFator ocupado={ocupado} erroDoServidor={aviso?.linha === "fator" ? aviso.texto : null}
+        aoEditar={() => { if (aviso?.linha === "fator") setAviso(null); }} aoConfirmar={confirmarFator}
+        aoVoltar={() => { setSenhaEsperandoFator(null); setAviso(null); }} />
+    ) : (
+      <FormSenha ocupado={ocupado} erroDoServidor={aviso?.linha === "senha" ? aviso.texto : null}
+        aoEditar={() => { if (aviso?.linha === "senha") setAviso(null); }} aoSalvar={salvarSenha} />
+    );
+
   const listaDeConvites =
     convites.length === 0 ? (
       <p className="text-sm text-zinc-300">Nenhum convite pendente para o seu e-mail.</p>
@@ -795,8 +832,7 @@ export const ConvitesTela: React.FC<{
           {pendente?.tipo === "senha_incerta" ? (
             <p className="text-sm text-zinc-400">A senha é criada pelo link novo do e-mail.</p>
           ) : (
-            <FormSenha ocupado={ocupado} erroDoServidor={aviso?.linha === "senha" ? aviso.texto : null}
-              aoEditar={() => { if (aviso?.linha === "senha") setAviso(null); }} aoSalvar={salvarSenha} />
+            formDaSenha
           )}
         </section>
       ) : falta || pendente?.tipo === "senha_incerta" ? (
@@ -807,8 +843,7 @@ export const ConvitesTela: React.FC<{
             {pendente?.tipo === "senha_incerta" ? (
               <p className="text-sm text-zinc-400">A senha é criada pelo link novo do e-mail.</p>
             ) : (
-              <FormSenha ocupado={ocupado} erroDoServidor={aviso?.linha === "senha" ? aviso.texto : null}
-                aoEditar={() => { if (aviso?.linha === "senha") setAviso(null); }} aoSalvar={salvarSenha} />
+              formDaSenha
             )}
           </Etapa>
           <Etapa numero={2} titulo="Aceite o convite">{listaDeConvites}</Etapa>
@@ -882,6 +917,51 @@ const FormSenha: React.FC<{
       </p>
       {mensagem && <p id="convite-senha-erro" role="alert" className="text-sm text-red-400">{mensagem}</p>}
       <Button type="submit" disabled={ocupado}>Salvar senha</Button>
+    </form>
+  );
+};
+
+const FormFator: React.FC<{
+  ocupado: boolean;
+  erroDoServidor: string | null;
+  aoEditar: () => void;
+  aoConfirmar: (codigo: string) => void;
+  aoVoltar: () => void;
+}> = ({ ocupado, erroDoServidor, aoEditar, aoConfirmar, aoVoltar }) => {
+  const [codigo, setCodigo] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  const mensagem = erro ?? erroDoServidor;
+  const descricao = mensagem ? "convite-fator-ajuda convite-fator-erro" : "convite-fator-ajuda";
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ocupado) return;
+        const limpo = codigo.replace(/\s/g, "");
+        const problema = /^\d{6}$/.test(limpo) ? null : "Digite os 6 números do app autenticador.";
+        setErro(problema);
+        aoEditar();
+        if (!problema) aoConfirmar(limpo);
+      }}
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor="convite-fator">Código do app autenticador</Label>
+        <Input id="convite-fator" inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={codigo}
+          disabled={ocupado} aria-invalid={mensagem ? true : undefined} aria-describedby={descricao}
+          onChange={(e) => { setCodigo(e.target.value); setErro(null); aoEditar(); }} className="w-40" />
+      </div>
+      <p id="convite-fator-ajuda" className="text-xs text-zinc-500">
+        Sua conta usa verificação em duas etapas. A senha que você digitou é salva depois do código.
+      </p>
+      {mensagem && <p id="convite-fator-erro" role="alert" className="text-sm text-red-400">{mensagem}</p>}
+      <div className="flex flex-wrap items-center gap-5">
+        <Button type="submit" disabled={ocupado}>Verificar e salvar a senha</Button>
+        <button type="button" disabled={ocupado} onClick={aoVoltar}
+          className="text-sm text-zinc-400 underline-offset-4 hover:text-white hover:underline disabled:opacity-50">
+          Digitar outra senha
+        </button>
+      </div>
     </form>
   );
 };

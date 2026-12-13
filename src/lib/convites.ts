@@ -545,6 +545,39 @@ export async function confirmarAceite(academiaId: string): Promise<Resultado> {
   return { sucesso: true, sessaoRenovada: await renovarSessao(academiaId).catch(() => false) };
 }
 
+export type ResultadoDoFator = { sucesso: true } | { sucesso: false; mensagem: string };
+
+/**
+ * Segundo fator (TOTP) da conta, para a concluir-senha, que exige aal2 em
+ * conta com fator verificado (mfa_necessario). Verifica na sessão que abriu
+ * a tela; com o login trocado em outra aba, nada é verificado. A sessão segue
+ * a mesma (o token novo sai com aal2).
+ */
+export async function verificarSegundoFator(codigo: string, sessaoDaTela?: string): Promise<ResultadoDoFator> {
+  const naoDeu = "Não foi possível verificar o código. Verifique a conexão e tente de novo.";
+  if (!supabase) return { sucesso: false, mensagem: naoDeu };
+  const atual = await sessaoDoToken().catch(() => null);
+  if (!atual) return { sucesso: false, mensagem: MENSAGEM_DO_HINT.sem_sessao };
+  if (sessaoDaTela && atual.sessaoId !== sessaoDaTela) return { sucesso: false, mensagem: MSG_LOGIN_TROCADO };
+  const { data, error } = await supabase.auth.mfa.listFactors();
+  if (error) return { sucesso: false, mensagem: naoDeu };
+  const fator = data.totp.find((f) => f.status === "verified");
+  if (!fator) {
+    return { sucesso: false, mensagem: "Nenhum app autenticador verificado nesta conta. Fale com o suporte." };
+  }
+  const { error: erro } = await supabase.auth.mfa.challengeAndVerify({ factorId: fator.id, code: codigo });
+  if (erro) {
+    return {
+      sucesso: false,
+      mensagem:
+        (erro as { code?: string }).code === "mfa_verification_failed"
+          ? "Código inválido ou vencido. Confira o app e digite o código atual."
+          : naoDeu,
+    };
+  }
+  return { sucesso: true };
+}
+
 /**
  * `sessaoDaTela`: a sessão que abriu o formulário. Se o login mudou em outra
  * aba, nada é enviado (sessao_trocada): a senha digitada era para a conta da

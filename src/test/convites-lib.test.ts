@@ -17,6 +17,8 @@ const falso = vi.hoisted(() => ({
   semSessao: { valor: false },
   aoMudarAuth: { fn: null as null | ((evento: string, sessao: { access_token: string } | null) => void) },
   pararAuth: vi.fn(),
+  fatores: vi.fn(),
+  verificar: vi.fn(),
 }));
 
 vi.mock("../lib/supabase", () => ({
@@ -31,6 +33,7 @@ vi.mock("../lib/supabase", () => ({
         error: null,
       }),
       signInWithOtp: falso.otp,
+      mfa: { listFactors: falso.fatores, challengeAndVerify: falso.verificar },
       getUser: falso.usuario,
       refreshSession: falso.refresh,
       onAuthStateChange: (fn: (evento: string, sessao: { access_token: string } | null) => void) => {
@@ -68,6 +71,7 @@ import {
   senhaGravada,
   senhaSemResposta,
   situacaoDaConta,
+  verificarSegundoFator,
 } from "../lib/convites";
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
@@ -670,5 +674,31 @@ describe("convites: situacaoDaConta (vínculo que espera a prova)", () => {
   it("falha da consulta é erro, não 'sem prova pendente'", async () => {
     falso.rpc.mockResolvedValue({ data: null, error: { message: "rede" } });
     await expect(situacaoDaConta()).rejects.toBeTruthy();
+  });
+});
+
+describe("convites: verificarSegundoFator (concluir-senha pede aal2)", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    falso.semSessao.valor = false;
+    falso.token.valor = tokenCom({ session_id: "s1" });
+    falso.fatores.mockResolvedValue({ data: { totp: [{ id: "f1", status: "verified" }] }, error: null });
+  });
+
+  it("verifica o fator TOTP verificado na sessão da tela", async () => {
+    falso.verificar.mockResolvedValue({ data: {}, error: null });
+    expect(await verificarSegundoFator("123456", "s1")).toEqual({ sucesso: true });
+    expect(falso.verificar).toHaveBeenCalledWith({ factorId: "f1", code: "123456" });
+  });
+
+  it("código errado: mensagem própria", async () => {
+    falso.verificar.mockResolvedValue({ data: null, error: { code: "mfa_verification_failed" } });
+    expect(await verificarSegundoFator("000000", "s1")).toMatchObject({ sucesso: false, mensagem: expect.stringMatching(/Código inválido/) });
+  });
+
+  it("login trocado em outra aba: não verifica nada", async () => {
+    expect(await verificarSegundoFator("123456", "s-outra")).toMatchObject({ sucesso: false });
+    expect(falso.fatores).not.toHaveBeenCalled();
+    expect(falso.verificar).not.toHaveBeenCalled();
   });
 });
