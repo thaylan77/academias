@@ -384,17 +384,26 @@ function limparMarcasAntigas(sessaoAtual: string | null) {
  * null: nada pendente (sem marca, ou a prova apareceu e as marcas saíram).
  */
 export async function senhaSemResposta(): Promise<"incerta" | null> {
+  return (await pendenciaDaSenha()) ? "incerta" : null;
+}
+
+/**
+ * Como `senhaSemResposta`, com a sessão em que a pendência foi achada (a
+ * mesma leitura que decidiu, sem reler): o link novo e a saída global vão
+ * presos a ela. `sessaoId` null: não deu para ler a sessão.
+ */
+export async function pendenciaDaSenha(): Promise<{ sessaoId: string | null } | null> {
   if (!marcasDaSenha().length) return null;
   const sessaoId = await idDaSessao().catch(() => undefined);
   if (sessaoId === undefined) {
     // Sem saber a sessão: qualquer marca recente segura a tela.
-    return marcasDaSenha().some((m) => !antiga(m.em)) ? "incerta" : null;
+    return marcasDaSenha().some((m) => !antiga(m.em)) ? { sessaoId: null } : null;
   }
   // Só as marcas desta sessão decidem; as de outras sessões não são apagadas
   // aqui (outra aba pode ter acabado de gravar a dela), a não ser as antigas.
   limparMarcasAntigas(sessaoId);
   if (!sessaoId || !marcasDaSenha().some((m) => m.sessaoId === sessaoId)) return null;
-  return (await senhaResolvida(sessaoId).catch(() => false)) ? null : "incerta";
+  return (await senhaResolvida(sessaoId).catch(() => false)) ? null : { sessaoId };
 }
 
 /**

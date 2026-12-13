@@ -71,7 +71,8 @@ const acaoTexto =
  * gravação aconteceu (respostas perdidas); o aceite incerto leva o
  * `conviteId`, para ser repetido.
  */
-export type RenovacaoQueFalta = { academiaId?: string; conviteId?: string; incerto?: true } | null;
+/** `sessaoId`: senha incerta, a sessão da tentativa (o link e a saída vão por ela). */
+export type RenovacaoQueFalta = { academiaId?: string; conviteId?: string; incerto?: true; sessaoId?: string } | null;
 
 /**
  * Aceite com a resposta perdida: repete o aceite. aceitar_convite trava o
@@ -123,7 +124,7 @@ export async function concluirRenovacao(
   }
   // Senha incerta: nada se repete; só uma prova da sessão resolve (uma
   // leitura sem prova pode vir antes da gravação, e então só resta sair).
-  if (falta.incerto && !(await senhaResolvida().catch(() => false))) return "incerto";
+  if (falta.incerto && !(await senhaResolvida(falta.sessaoId).catch(() => false))) return "incerto";
   // Sem academia (senha, ou a carga do painel): o banco diz o que falta.
   const renovou = falta.academiaId
     ? await renovarSessao(falta.academiaId).catch(() => false)
@@ -501,7 +502,8 @@ export const ConvitesTela: React.FC<{
           const decidido = await decidirSenhaPerdida(res.operacao, res.sessaoId);
           if (decidido === null) {
             incerta = { tipo: "senha_incerta", operacao: res.operacao, ...(res.sessaoId ? { sessaoId: res.sessaoId } : {}) };
-            return { incerto: true };
+            const daTentativa = res.sessaoId ?? estado.sessaoId;
+            return { incerto: true, ...(daTentativa ? { sessaoId: daTentativa } : {}) };
           }
           res = decidido;
         }
@@ -526,7 +528,8 @@ export const ConvitesTela: React.FC<{
         else if (await senhaResolvida(estado.sessaoId).catch(() => false)) {
           res = { sucesso: true, sessaoRenovada: await renovarSessao().catch(() => false) };
         }
-        if (res === null) return { incerto: true };
+        const daTentativa = p.sessaoId ?? estado.sessaoId;
+        if (res === null) return { incerto: true, ...(daTentativa ? { sessaoId: daTentativa } : {}) };
         return res.sucesso && !res.sessaoRenovada ? {} : null;
       });
       if (!viva.current) return;

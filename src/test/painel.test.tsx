@@ -980,7 +980,7 @@ describe("Painel da equipe: convites", () => {
 
   it("senha incerta no painel: Conferir de novo sem prova continua travado; com a prova, abre", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "senhaSemResposta").mockResolvedValueOnce("incerta").mockResolvedValue(null);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValueOnce({ sessaoId: "s1" }).mockResolvedValue(null);
     const resolvida = vi.spyOn(convites, "senhaResolvida").mockResolvedValueOnce(false).mockResolvedValue(true);
     abrir("/painel/alpha");
     render(<PainelApp />);
@@ -996,7 +996,7 @@ describe("Painel da equipe: convites", () => {
 
   it("recarregada com a senha desta sessão sem resposta: o painel não abre e só oferece o link novo", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
     abrir("/painel/alpha");
     render(<PainelApp />);
 
@@ -1007,7 +1007,7 @@ describe("Painel da equipe: convites", () => {
 
   it("senha incerta no painel: o link novo vai pela sessão da tentativa, não pela que estiver no navegador no clique", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
     vi.spyOn(convites, "idDaSessao").mockResolvedValueOnce("s1").mockResolvedValue("s2");
     const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "O login mudou em outra aba." });
     abrir("/painel/alpha");
@@ -1026,8 +1026,10 @@ describe("Painel da equipe: convites", () => {
       return () => {};
     });
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    const semResposta = vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
-    vi.spyOn(convites, "idDaSessao").mockResolvedValueOnce("s1").mockResolvedValue("s2");
+    const semResposta = vi
+      .spyOn(convites, "pendenciaDaSenha")
+      .mockResolvedValueOnce({ sessaoId: "s1" })
+      .mockResolvedValue({ sessaoId: "s2" });
     const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "falhou" });
     const sair = vi.spyOn(painel, "sairDoPainel");
     abrir("/painel/alpha");
@@ -1042,8 +1044,56 @@ describe("Painel da equipe: convites", () => {
     expect(sair).not.toHaveBeenCalled();
   });
 
+  it("Sair com a senha incerta: saída global presa à sessão da tentativa; sem saber a sessão, não sai", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    const pendencia = vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
+    const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
+    abrir("/painel/alpha");
+    const { unmount } = render(<PainelApp />);
+    await screen.findByText(/A conexão caiu ao salvar a senha/);
+    fireEvent.click(screen.getByRole("button", { name: "Sair" }));
+    await waitFor(() => expect(sair).toHaveBeenCalledWith("global", "s1"));
+    unmount();
+
+    sair.mockClear();
+    pendencia.mockResolvedValue({ sessaoId: null });
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+    await screen.findByText(/A conexão caiu ao salvar a senha/);
+    fireEvent.click(screen.getByRole("button", { name: "Sair" }));
+    expect(await screen.findByText(/Recarregue a página e tente de novo/)).toBeInTheDocument();
+    expect(sair).not.toHaveBeenCalled();
+  });
+
+  it("outra sessão assume o painel durante a saída global: a conclusão da saída antiga não derruba a carga nova", async () => {
+    let avisar: (id: string | null, sessao: string | null) => void = () => {};
+    vi.spyOn(painel, "observarSessao").mockImplementation((cb) => {
+      avisar = cb;
+      cb("u1", "s1");
+      return () => {};
+    });
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValueOnce({ sessaoId: "s1" }).mockResolvedValue(null);
+    vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    let soltarSaida: (v: boolean) => void = () => {};
+    vi.spyOn(painel, "sairDoPainel").mockImplementation(() => new Promise((r) => (soltarSaida = r)));
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    await waitFor(() => expect(painel.sairDoPainel).toHaveBeenCalledWith("global", "s1"));
+    act(() => avisar("u1", "s2"));
+    expect(await screen.findByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument();
+    await act(async () => soltarSaida(true));
+
+    expect(screen.getByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument();
+    expect(screen.queryByText("Painel da equipe")).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe("/painel/alpha");
+  });
+
   it("recarregada em /painel/convites com a senha sem resposta: Voltar ao painel (com outra academia) não abre o painel", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
     vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
@@ -1076,7 +1126,7 @@ describe("Painel da equipe: convites", () => {
   it("senha sem resposta nesta sessão: não renova nem lista", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     const renovar = vi.spyOn(convites, "renovarSeFaltar").mockResolvedValue(true);
-    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
     abrir("/painel/alpha");
     render(<PainelApp />);
 

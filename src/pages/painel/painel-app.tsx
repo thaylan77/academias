@@ -22,11 +22,10 @@ import {
   aceiteNaAba,
   avisoDoLinkNovo,
   enviarLinkNovo,
-  idDaSessao,
   listarMeusConvites,
   renovarSeFaltar,
   renovarSessao,
-  senhaSemResposta,
+  pendenciaDaSenha,
 } from "../../lib/convites";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
@@ -118,6 +117,8 @@ export const PainelApp: React.FC = () => {
   const geracao = useRef(0);
   const usuarioAtual = useRef<string | null | undefined>(undefined);
   const sessaoAtual = useRef<string | null | undefined>(undefined);
+  // Quantas vezes outra sessão entrou neste navegador (descarta a saída antiga).
+  const trocasDeSessao = useRef(0);
   // Usuário que a tentativa do formulário está gravando agora: o SIGNED_IN
   // dele é da própria tentativa, não de outra aba.
   const publicando = useRef<string | null>(null);
@@ -149,12 +150,10 @@ export const PainelApp: React.FC = () => {
   // diz é o banco (renovarSeFaltar).
   const carregar = useCallback((alvo?: string) => {
     const minha = ++geracao.current;
-    return senhaSemResposta()
+    return pendenciaDaSenha()
       .then(async (senha): Promise<Estado | null> => {
-        if (senha === "incerta") {
-          const sessaoId = (await idDaSessao().catch(() => null)) ?? undefined;
-          return { fase: "sessao_pendente", incerto: true, ...(sessaoId ? { sessaoId } : {}) };
-        }
+        // A sessão vem da mesma leitura que achou a pendência.
+        if (senha) return { fase: "sessao_pendente", incerto: true, ...(senha.sessaoId ? { sessaoId: senha.sessaoId } : {}) };
         // Aceite desta aba sem desfecho (a página recarregou com ele a
         // caminho): repetir o aceite decide, antes de ler as academias.
         const aceite = await aceiteNaAba();
@@ -252,7 +251,7 @@ export const PainelApp: React.FC = () => {
       if (!falta) return resolvida();
       const fim = await concluirRenovacao(falta);
       if (fim === "ok") return resolvida();
-      const sessaoId = fim === "incerto" && !falta.academiaId ? await idDaSessao().catch(() => null) : null;
+      const sessaoId = fim === "incerto" && !falta.academiaId ? falta.sessaoId : undefined;
       if (minha === geracao.current) {
         setEstado({
           fase: "sessao_pendente",
@@ -281,6 +280,11 @@ export const PainelApp: React.FC = () => {
         // Outra sessão do mesmo login (link novo aberto em outra aba) também
         // conta: a pendência e a gravação da sessão anterior não são dela.
         const outraSessao = sessaoAnterior !== undefined && sessaoAnterior !== sessaoId;
+        // Entrou outra sessão (não a saída): a saída em andamento não é dela.
+        if (sessaoId !== null && sessaoAnterior !== sessaoId) {
+          trocasDeSessao.current++;
+          saindo.current = false;
+        }
         if (anterior === usuarioId && !outraSessao) return;
         if (usuarioId !== null && usuarioId === publicando.current) return;
         // Qualquer outra mudança (saída, ou entrada em outra aba) invalida a
@@ -319,14 +323,22 @@ export const PainelApp: React.FC = () => {
     saindo.current = true;
     geracao.current++;
     gravacao.current = null;
+    const trocas = trocasDeSessao.current;
     let saiu: boolean | "sessao_trocada" = false;
     try {
       saiu = await sairDoPainel(escopo, sessaoEsperada);
     } finally {
-      // Invalida também a carga que um aceite tenha começado durante a espera.
-      geracao.current++;
-      saindo.current = false;
+      // Invalida também a carga que um aceite tenha começado durante a espera,
+      // a não ser que outra sessão tenha assumido o painel no meio: a carga
+      // dela é a que vale (e o observador já liberou o `saindo`).
+      if (trocas === trocasDeSessao.current) {
+        saindo.current = false;
+        geracao.current++;
+      }
     }
+    // Outra sessão assumiu o painel durante a saída: a conclusão desta saída
+    // não navega nem publica nada sobre ela.
+    if (trocas !== trocasDeSessao.current) return;
     if (saiu === "sessao_trocada") {
       setEstado({ fase: "login_trocado" });
       return;
@@ -457,10 +469,23 @@ export const PainelApp: React.FC = () => {
       }
       await sairDeTodos(avisoDoLinkNovo(res.email), sessaoId);
     };
+    // Sair com a senha incerta também é a saída global, presa à sessão da
+    // tentativa. Sem saber qual é, nada sai: recarregar relê a pendência.
+    const sairDaSenhaIncerta = () => {
+      if (sessaoId) {
+        void sairDeTodos(undefined, sessaoId);
+        return;
+      }
+      setEstado({
+        fase: "sessao_pendente",
+        incerto: true,
+        erroDoLink: "Não foi possível conferir a sessão deste navegador. Recarregue a página e tente de novo.",
+      });
+    };
     const tentarDeNovo = () => {
       const minha = ++geracao.current;
       setEstado({ fase: "carregando" });
-      void concluirRenovacao({ academiaId, conviteId, ...(incerto ? { incerto } : {}) }).then((fim) => {
+      void concluirRenovacao({ academiaId, conviteId, ...(incerto ? { incerto } : {}), ...(sessaoId ? { sessaoId } : {}) }).then((fim) => {
         if (minha !== geracao.current) return;
         if (fim === "ok") {
           gravacao.current = null;
@@ -477,7 +502,7 @@ export const PainelApp: React.FC = () => {
       });
     };
     return (
-      <Moldura aoSair={senhaIncerta ? () => sairDeTodos() : sair}>
+      <Moldura aoSair={senhaIncerta ? sairDaSenhaIncerta : sair}>
         <div role="alert" className="max-w-lg mx-auto border-l-2 border-red-500 pl-4">
           <p className="text-sm text-zinc-200">
             {incerto

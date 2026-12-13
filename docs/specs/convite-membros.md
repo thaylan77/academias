@@ -438,8 +438,12 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   andamento (aceite, recusa, senha, link) não muda a tela, não recarrega a
   lista nem avisa o painel. O painel também trata outra sessão do mesmo
   login como troca: recarrega pela sessão nova.
-  O link novo e a saída global da senha incerta vão presos à sessão da
-  tentativa, guardada junto com o aviso (na tela de convites e no painel):
+  O link novo e a saída global da senha incerta (inclusive o Sair do aviso)
+  vão presos à sessão da tentativa, guardada junto com o aviso (na tela de
+  convites e no painel; na recarga, a da mesma leitura que achou a
+  pendência). Sem saber a sessão, nada sai: o aviso pede para recarregar.
+  Se outra sessão assume o painel durante a saída, a conclusão da saída
+  antiga é descartada (não navega nem derruba a carga nova):
   o link só sai para o e-mail dela, e a revogação usa o token dela
   (`auth.admin.signOut(token, "global")`), nunca o que o navegador tiver
   na hora; com o login já trocado, nada é revogado. Depois da revogação, a
