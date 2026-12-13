@@ -217,14 +217,15 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
   if (!supabase) return false;
   for (let tentativa = 0; tentativa < TENTATIVAS_DE_RENOVAR; tentativa++) {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
-    try {
-      if ((await refreshComPrazo()) && (await vinculosValendo(academiaId))) {
-        const atual = await sessaoDoToken().catch(() => null);
-        if (atual) esquecerRenovacao(atual.sessaoId);
-        return true;
-      }
-    } catch {
-      /* tenta de novo */
+    const valeu = await comPrazo(
+      (async () => (await refreshComPrazo()) && (await vinculosValendo(academiaId)))().catch(() => false),
+      PRAZO_DA_TENTATIVA_MS,
+      false,
+    );
+    if (valeu) {
+      const atual = await sessaoDoToken().catch(() => null);
+      if (atual) esquecerRenovacao(atual.sessaoId);
+      return true;
     }
   }
   return false;
@@ -247,6 +248,21 @@ const PRAZO_DA_VERIFICACAO_MS = 10_000;
 // transporte (o auth-js repete pedidos que caem por rede): vencido, conta
 // como falha, e o painel oferece "Atualizar a sessão".
 const PRAZO_DO_REFRESH_MS = 45_000;
+
+// Limite de cada tentativa inteira de renovarSessao (refresh, leitura da
+// sessão e conferência do vínculo): vencido, a tentativa falha e a marca de
+// renovação fica para a próxima carga.
+const PRAZO_DA_TENTATIVA_MS = 60_000;
+
+function comPrazo<T>(p: Promise<T>, ms: number, seVencer: T): Promise<T> {
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<T>((ok) => {
+      relogio = setTimeout(() => ok(seVencer), ms);
+    }),
+  ]).finally(() => clearTimeout(relogio));
+}
 
 async function refreshComPrazo(): Promise<boolean> {
   if (!supabase) return false;

@@ -48,7 +48,12 @@ vi.mock("../lib/supabase", () => ({
       const consulta = {
         select: () => consulta,
         eq: () => consulta,
-        then: (resolver: (r: unknown) => unknown) => resolver({ data: falso.vinculos(), error: null }),
+        then: (resolver: (r: unknown) => unknown) => {
+          const vinculos = falso.vinculos();
+          // "pendurado": a consulta nunca responde.
+          if (vinculos === "pendurado") return new Promise(() => {});
+          return resolver({ data: vinculos, error: null });
+        },
       };
       return consulta;
     },
@@ -76,6 +81,21 @@ import {
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
 const antesDoMarco = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: null });
+
+describe("convites: renovarSessao com a conferência do vínculo pendurada", () => {
+  it("refresh responde e a consulta dos vínculos nunca: cada tentativa vence no prazo e devolve false", async () => {
+    vi.useFakeTimers();
+    try {
+      falso.refresh.mockReset().mockResolvedValue({ error: null });
+      falso.vinculos.mockReset().mockReturnValue("pendurado");
+      const r = renovarSessao("a");
+      await vi.runAllTimersAsync();
+      await expect(r).resolves.toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("convites: renovarSessao", () => {
   beforeEach(() => {

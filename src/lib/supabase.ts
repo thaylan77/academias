@@ -23,6 +23,10 @@ const STATUS_PASSAGEIROS_NA_RENOVACAO = new Set([408, 429]);
 // Prazo do pedido de renovação ao Auth: pendurado, é abortado no transporte
 // (o auth-js trata como queda de rede, mantém a sessão e solta a trava dele).
 export const PRAZO_DA_RENOVACAO_MS = 15_000;
+// Prazo de qualquer outro pedido do cliente (PostgREST, RPC, Edge Functions,
+// Auth): pendurado, é abortado e chega como falha de rede, que cada fluxo já
+// trata (gravação com resposta perdida conferida depois pelo banco).
+export const PRAZO_DO_PEDIDO_MS = 30_000;
 
 function sinalComPrazo(original: AbortSignal | null | undefined, ms: number): AbortSignal {
   const controle = new AbortController();
@@ -51,19 +55,19 @@ function ehPedidoDeRenovacao(input: RequestInfo | URL): boolean {
  * e o totem ficaria sem credencial para se recuperar sozinho. Aqui essas
  * respostas da renovação viram 503, que a biblioteca trata como passageiro:
  * mantém a sessão e tenta de novo. Vale para a renovação pedida pelo app e
- * para a automática da biblioteca. A renovação também tem prazo
- * (PRAZO_DA_RENOVACAO_MS): pendurada, é abortada. Nenhum outro pedido é
- * alterado.
+ * para a automática da biblioteca. Todo pedido tem prazo no transporte
+ * (PRAZO_DA_RENOVACAO_MS para a renovação, PRAZO_DO_PEDIDO_MS para os
+ * outros): pendurado, é abortado. Fora isso, nenhum outro pedido é alterado.
  */
 export async function fetchQuePreservaSessao(
   input: RequestInfo | URL,
   init?: RequestInit
 ): Promise<Response> {
   const renovacao = ehPedidoDeRenovacao(input);
-  const resposta = await fetch(
-    input,
-    renovacao ? { ...init, signal: sinalComPrazo(init?.signal, PRAZO_DA_RENOVACAO_MS) } : init
-  );
+  const resposta = await fetch(input, {
+    ...init,
+    signal: sinalComPrazo(init?.signal, renovacao ? PRAZO_DA_RENOVACAO_MS : PRAZO_DO_PEDIDO_MS),
+  });
   if (STATUS_PASSAGEIROS_NA_RENOVACAO.has(resposta.status) && renovacao) {
     return new Response(await resposta.text(), {
       status: 503,

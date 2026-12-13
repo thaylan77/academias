@@ -163,7 +163,7 @@ describe("fetchQuePreservaSessao", () => {
     expect(resposta.status).toBe(status);
   });
 
-  it("renovação pendurada: o pedido é abortado no prazo; outros pedidos seguem sem prazo", async () => {
+  it("pedido pendurado é abortado no prazo: a renovação no dela, os outros no geral", async () => {
     vi.useFakeTimers();
     try {
       const sinais: (AbortSignal | undefined)[] = [];
@@ -180,8 +180,14 @@ describe("fetchQuePreservaSessao", () => {
       expect(await capturado).toBeTruthy();
       expect(sinais[0]?.aborted).toBe(true);
 
-      void lib.fetchQuePreservaSessao(`${URL_PROJETO}/rest/v1/rpc/totem_turmas_agora`, { method: "POST" });
-      expect(sinais[1]).toBeUndefined();
+      const outro = lib
+        .fetchQuePreservaSessao(`${URL_PROJETO}/rest/v1/rpc/totem_turmas_agora`, { method: "POST" })
+        .catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(lib.PRAZO_DA_RENOVACAO_MS);
+      expect(sinais[1]?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(lib.PRAZO_DO_PEDIDO_MS - lib.PRAZO_DA_RENOVACAO_MS);
+      expect(await outro).toBeTruthy();
+      expect(sinais[1]?.aborted).toBe(true);
     } finally {
       vi.useRealTimers();
     }
