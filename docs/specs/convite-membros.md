@@ -542,7 +542,9 @@ Implementado na issue #102:
   painel. Falha passageira na releitura: o quadro fica só para leitura.
   Recusa `sem_permissao` do servidor, ou vínculo que não lê mais a equipe
   (ausente, ou papel fora de dono e admin): nenhum dado da equipe fica na
-  tela, só o aviso e "Recarregar o painel". Reenviar e "Convidar de novo"
+  tela, só o aviso e "Recarregar o painel". As leituras são avaliadas uma a
+  uma: a perda de acesso confirmada por qualquer uma vence a falha
+  passageira de outra. Reenviar e "Convidar de novo"
   chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
   pendente).
 - **`/painel/convites`** mostra cada convite como uma frase ("<Academia>

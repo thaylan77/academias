@@ -89,39 +89,51 @@ export const EquipeSecao: React.FC = () => {
   const carregar = useCallback(
     async (manterSeFalhar = false) => {
       const minha = ++geracao.current;
-      try {
-        const [membros, convites, eu, minhas] = await Promise.all([
-          listarEquipe(academia.academia_id),
-          listarConvitesPendentes(academia.academia_id),
-          usuarioDaSessao(),
-          listarMinhasAcademias(),
-        ]);
-        const vinculo = minhas.find((a) => a.academia_id === academia.academia_id);
-        const permissao = vinculo ? { papel: vinculo.papel, ativa: vinculo.ativa } : null;
-        if (minha !== geracao.current) return;
-        // Vínculo que não lê mais a equipe: descarta, como a recusa do servidor.
-        if (!permissao || !PAPEIS_QUE_LEEM.includes(permissao.papel)) {
-          setAberta(null);
-          setDados("sem_acesso");
-          return;
-        }
-        setDados({ membros, convites, eu, permissao });
-      } catch (erro) {
-        if (minha !== geracao.current) return;
-        // O servidor negou a leitura: nada da equipe fica na tela.
-        if ((erro as { hint?: unknown } | null)?.hint === "sem_permissao") {
-          setAberta(null);
-          setDados("sem_acesso");
-          return;
-        }
-        if (manterSeFalhar) {
-          // Falha passageira: a lista fica, mas só para leitura (as
-          // permissões podem ter mudado).
-          setDados((d) => (d && d !== "erro" && d !== "sem_acesso" ? { ...d, permissao: null } : d));
-          setAviso({ linha: "geral", tipo: "erro", texto: "Não foi possível atualizar a lista. Recarregue a página." });
-        } else {
-          setDados("erro");
-        }
+      // Cada leitura à parte: uma falha de rede não esconde a negativa de
+      // outra (sem_permissao, ou o vínculo relido sem acesso à equipe).
+      const [rMembros, rConvites, rEu, rMinhas] = await Promise.allSettled([
+        listarEquipe(academia.academia_id),
+        listarConvitesPendentes(academia.academia_id),
+        usuarioDaSessao(),
+        listarMinhasAcademias(),
+      ]);
+      if (minha !== geracao.current) return;
+      const resultados = [rMembros, rConvites, rEu, rMinhas];
+      const negada = resultados.some(
+        (r) => r.status === "rejected" && (r.reason as { hint?: unknown } | null)?.hint === "sem_permissao"
+      );
+      const vinculo =
+        rMinhas.status === "fulfilled" ? rMinhas.value.find((v) => v.academia_id === academia.academia_id) : undefined;
+      const semVinculo =
+        rMinhas.status === "fulfilled" && (!vinculo || !PAPEIS_QUE_LEEM.includes(vinculo.papel));
+      // Perda de acesso confirmada vem antes de qualquer falha passageira:
+      // nada da equipe fica na tela.
+      if (negada || semVinculo) {
+        setAberta(null);
+        setDados("sem_acesso");
+        return;
+      }
+      if (
+        rMembros.status === "fulfilled" &&
+        rConvites.status === "fulfilled" &&
+        rEu.status === "fulfilled" &&
+        vinculo
+      ) {
+        setDados({
+          membros: rMembros.value,
+          convites: rConvites.value,
+          eu: rEu.value,
+          permissao: { papel: vinculo.papel, ativa: vinculo.ativa },
+        });
+        return;
+      }
+      if (manterSeFalhar) {
+        // Falha passageira: a lista fica, mas só para leitura (as
+        // permissões podem ter mudado).
+        setDados((d) => (d && d !== "erro" && d !== "sem_acesso" ? { ...d, permissao: null } : d));
+        setAviso({ linha: "geral", tipo: "erro", texto: "Não foi possível atualizar a lista. Recarregue a página." });
+      } else {
+        setDados("erro");
       }
     },
     [academia.academia_id]

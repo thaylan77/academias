@@ -245,6 +245,35 @@ describe("Painel: equipe", () => {
     expect(screen.getByRole("button", { name: /Convidar professor/ })).toBeInTheDocument();
   });
 
+  it("falha de rede que chega antes da negativa: a perda de acesso confirmada vence", async () => {
+    vi.spyOn(lib, "convidar").mockResolvedValue({ sucesso: true });
+    montar("admin", "u-admin");
+    const prof = await grupo("Professores");
+
+    // Convites falham por rede na hora; a equipe nega depois.
+    vi.spyOn(lib, "listarConvitesPendentes").mockRejectedValue(new Error("rede"));
+    vi.spyOn(lib, "listarEquipe").mockImplementation(
+      () => new Promise((_, rejeitar) => setTimeout(() => rejeitar({ hint: "sem_permissao" }), 20))
+    );
+    fireEvent.click(within(prof).getByRole("button", { name: /^Reenviar o convite de ana/ }));
+    expect(await screen.findByText(/Você não tem mais acesso à equipe/)).toBeInTheDocument();
+    expect(screen.queryByText("carla@x.test")).not.toBeInTheDocument();
+  });
+
+  it("vínculo relido como recepção com outra leitura falhando: nada da equipe na tela", async () => {
+    vi.spyOn(lib, "convidar").mockResolvedValue({ sucesso: true });
+    montar("admin", "u-admin");
+    const prof = await grupo("Professores");
+
+    vi.spyOn(lib, "listarEquipe").mockRejectedValue(new Error("rede"));
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([
+      { academia_id: "acad-a", nome: "A", slug: "a", papel: "recepcao", ativa: true, fuso: "America/Fortaleza" },
+    ]);
+    fireEvent.click(within(prof).getByRole("button", { name: /^Reenviar o convite de ana/ }));
+    expect(await screen.findByText(/Você não tem mais acesso à equipe/)).toBeInTheDocument();
+    expect(screen.queryByText("carla@x.test")).not.toBeInTheDocument();
+  });
+
   it("vínculo que não lê mais a equipe (ausente ou rebaixado a professor): nada da equipe na tela", async () => {
     vi.spyOn(painel, "usuarioDaSessao").mockResolvedValue("u-dono");
     const academia: AcademiaDoMembro = { academia_id: "acad-a", nome: "A", slug: "a", papel: "dono", ativa: true, fuso: "America/Fortaleza" };
