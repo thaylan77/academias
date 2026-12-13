@@ -243,6 +243,8 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
  * não respondeu (sem conexão), e o painel pede para atualizar a sessão
  * antes de abrir. Sem sessão: true (o painel mostra o login).
  */
+const PRAZO_DA_VERIFICACAO_MS = 10_000;
+
 export async function renovarSeFaltar(): Promise<boolean> {
   if (!supabase) return true;
   // Sem sessão não há o que renovar: a carga segue para o login.
@@ -268,7 +270,24 @@ export async function renovarSeFaltar(): Promise<boolean> {
   for (let tentativa = 0; tentativa < 3; tentativa++) {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
-      const { data, error } = await supabase.rpc("sessao_precisa_renovar");
+      // Com prazo: uma chamada pendurada conta como sem resposta (a carga
+      // termina em "Atualizar a sessão" em vez de ficar presa).
+      const prazo = new AbortController();
+      let relogio: ReturnType<typeof setTimeout> | undefined;
+      const consulta = supabase.rpc("sessao_precisa_renovar");
+      const comSinal = typeof consulta.abortSignal === "function" ? consulta.abortSignal(prazo.signal) : consulta;
+      const { data, error } = await Promise.race([
+        Promise.resolve(comSinal).then(
+          (r) => ({ data: r.data as unknown, error: r.error as unknown }),
+          (e: unknown) => ({ data: null as unknown, error: e }),
+        ),
+        new Promise<{ data: unknown; error: unknown }>((ok) => {
+          relogio = setTimeout(() => {
+            prazo.abort();
+            ok({ data: null, error: new Error("prazo") });
+          }, PRAZO_DA_VERIFICACAO_MS);
+        }),
+      ]).finally(() => clearTimeout(relogio));
       // Sem resposta (inclusive banco sem a função): não abre o painel sem
       // saber. A ordem de publicação (AGENTS.md) põe a migration antes do front.
       if (error) continue;

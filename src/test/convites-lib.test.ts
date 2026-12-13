@@ -598,6 +598,14 @@ describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)",
     await expect(r).resolves.toBe(false);
   });
 
+  it("chamada pendurada: o prazo vence e a carga termina em sessão pendente", async () => {
+    falso.rpc.mockImplementation(() => new Promise(() => {}));
+    const r = renovarSeFaltar();
+    await vi.runAllTimersAsync();
+    await expect(r).resolves.toBe(false);
+    expect(falso.rpc).toHaveBeenCalledTimes(3);
+  });
+
   it("o banco diz que nada falta: não renova", async () => {
     precisa(false);
     await expect(renovarSeFaltar()).resolves.toBe(true);

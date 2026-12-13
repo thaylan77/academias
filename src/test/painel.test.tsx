@@ -66,7 +66,8 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
   });
 
   it("login pelo formulário repassa e-mail e senha e abre a academia", async () => {
-    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+    // Sem sessão na carga inicial; depois do login, a carga normal relê.
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValueOnce([]).mockResolvedValue([A]);
     const entrar = vi
       .spyOn(painel, "entrarNoPainel")
       .mockResolvedValue({ sucesso: true, academias: [A], usuarioId: "user-a" });
@@ -98,6 +99,22 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
     expect(await screen.findByText(/A sua sessão ainda não foi atualizada/)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Academia Alpha" })).not.toBeInTheDocument();
     expect(renovar).toHaveBeenCalledTimes(2);
+  });
+
+  it("login pelo formulário abre pela lista relida depois da verificação, não pela do cliente isolado", async () => {
+    // O cliente isolado viu A; rebaixado no meio, a releitura não traz mais nada.
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+    vi.spyOn(painel, "entrarNoPainel").mockResolvedValue({ sucesso: true, academias: [A], usuarioId: "user-a" });
+    vi.spyOn(painel, "usuarioDaSessao").mockResolvedValueOnce(null).mockResolvedValue("user-a");
+    render(<PainelApp />);
+
+    await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "dono@a.test" } });
+    fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "segredo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
+
+    expect(await screen.findByText("Você ainda não faz parte de nenhuma equipe")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Academia Alpha" })).not.toBeInTheDocument();
   });
 
   it("troca de academia sem sair, inclusive entrando pela guardada em /painel", async () => {
@@ -302,7 +319,8 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
         cb(null, null);
         return () => {};
       });
-      const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([]);
+      // Carga inicial sem sessão; a carga normal depois do login relê com A.
+      const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValueOnce([]).mockResolvedValue([A]);
       const gravadas: string[] = [];
       let concluirA: () => Promise<void> = async () => {};
       vi.spyOn(painel, "entrarNoPainel").mockImplementation(
@@ -328,7 +346,9 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
     }
 
     it("B entra e sai em outra aba: a tentativa de A não grava a sessão nem mostra academias", async () => {
-      const { avisar, gravadas, concluirA } = await comLoginPendente();
+      const { avisar, listar, gravadas, concluirA } = await comLoginPendente();
+      // B sem academias, e sem sessão depois da saída: nenhuma lista.
+      listar.mockResolvedValue([]);
 
       avisar("professor-b");
       avisar(null);
@@ -371,7 +391,8 @@ describe("Painel da equipe: entrada e escolha de academia", () => {
 
       expect(gravadas).toEqual(["dono-a"]);
       await waitFor(() => expect(screen.getByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument());
-      expect(listar).toHaveBeenCalledTimes(1); // só a carga inicial
+      // A carga inicial e a carga normal do próprio login (o SIGNED_IN dela não recarrega).
+      expect(listar).toHaveBeenCalledTimes(2);
     });
   });
 
