@@ -127,59 +127,50 @@ const tokenCom = (claims: Record<string, unknown>) =>
   `x.${btoa(JSON.stringify(claims)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.y`;
 
 describe("convites: senhaGravada (resposta perdida da concluir-senha)", () => {
-  const LINK = 1_700_000_000;
   beforeEach(() => {
     localStorage.clear();
-    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: LINK }] });
-    falso.usuario.mockReset();
+    falso.token.valor = tokenCom({ session_id: "s1" });
+    falso.rpc.mockReset();
   });
-  const comApp = (app: Record<string, unknown>) =>
-    falso.usuario.mockResolvedValue({ data: { user: { app_metadata: app } }, error: null });
+  /** Resposta de minha_prova_de_senha (o banco confere sessão, hash e definir_senha). */
+  const prova = (valida: boolean, operacao: string | null = null) =>
+    falso.rpc.mockResolvedValue({ data: [{ valida, operacao }], error: null });
 
-  it("prova desta sessão e desta operação, depois do link e sem a marca: desta", async () => {
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op1" });
+  it("prova valendo desta operação: desta (consulta minha_prova_de_senha)", async () => {
+    prova(true, "op1");
     expect(await senhaGravada("op1")).toBe("desta");
+    expect(falso.rpc).toHaveBeenCalledWith("minha_prova_de_senha");
   });
 
-  it("prova desta sessão de outra operação, ou gravada sem operação: outra", async () => {
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op2" });
+  it("prova valendo de outra operação, ou gravada sem operação: outra", async () => {
+    prova(true, "op2");
     expect(await senhaGravada("op1")).toBe("outra");
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30 });
+    prova(true, null);
     expect(await senhaGravada("op1")).toBe("outra");
   });
 
-  it("com a prova (desta ou de outra operação), a marca desta operação sai", async () => {
+  it("com a prova valendo (desta ou de outra operação), a marca desta operação sai", async () => {
     localStorage.setItem("honorteam:senha:s1:op1", String(Date.now()));
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op2" });
+    prova(true, "op2");
     expect(await senhaGravada("op1")).toBe("outra");
     expect(localStorage.getItem("honorteam:senha:s1:op1")).toBeNull();
   });
 
-  it("sem a marca definir_senha, mas sem prova (senha_pendente): sem prova", async () => {
-    comApp({});
+  it("prova que não vale (outra sessão, senha trocada fora do fluxo, definir_senha): sem prova, e a marca fica", async () => {
+    localStorage.setItem("honorteam:senha:s1:op1", String(Date.now()));
+    prova(false);
     expect(await senhaGravada("op1")).toBeNull();
+    expect(localStorage.getItem("honorteam:senha:s1:op1")).not.toBeNull();
   });
 
-  it("prova de outra sessão ou de antes do link: sem prova", async () => {
-    comApp({ senha_redefinida_sessao: "s0", senha_redefinida_em: LINK + 30, senha_operacao: "op1" });
+  it("token sem session_id: sem prova, sem consultar", async () => {
+    falso.token.valor = tokenCom({});
     expect(await senhaGravada("op1")).toBeNull();
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK - 1, senha_operacao: "op1" });
-    expect(await senhaGravada("op1")).toBeNull();
+    expect(falso.rpc).not.toHaveBeenCalled();
   });
 
-  it("marca definir_senha ainda presente: sem prova", async () => {
-    comApp({ definir_senha: true, senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op1" });
-    expect(await senhaGravada("op1")).toBeNull();
-  });
-
-  it("sessão aberta sem link (senha): sem prova", async () => {
-    falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "password", timestamp: LINK }] });
-    comApp({ senha_redefinida_sessao: "s1", senha_redefinida_em: LINK + 30, senha_operacao: "op1" });
-    expect(await senhaGravada("op1")).toBeNull();
-  });
-
-  it("falha ao consultar o Auth: erro (a tela trata como incerta)", async () => {
-    falso.usuario.mockResolvedValue({ data: { user: null }, error: new Error("rede") });
+  it("falha ao consultar o banco: erro (a tela trata como incerta)", async () => {
+    falso.rpc.mockResolvedValue({ data: null, error: new Error("rede") });
     await expect(senhaGravada("op1")).rejects.toThrow("rede");
   });
 });
@@ -247,16 +238,14 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
   const naSessao = (sessao: string) => {
     falso.token.valor = tokenCom({ session_id: sessao, amr: [{ method: "otp", timestamp: LINK }] });
   };
-  const comProva = (sessao: string, operacao?: string) =>
-    falso.usuario.mockResolvedValue({
-      data: { user: { app_metadata: { senha_redefinida_sessao: sessao, senha_redefinida_em: LINK + 5, senha_operacao: operacao } } },
-      error: null,
-    });
+  /** minha_prova_de_senha: a prova da sessão do token vale, com a operação. */
+  const comProva = (operacao?: string) =>
+    falso.rpc.mockResolvedValue({ data: [{ valida: true, operacao: operacao ?? null }], error: null });
   const corpoDe = (chamada: unknown[]) => (chamada[1] as { body: { operacao: string } }).body;
   beforeEach(() => {
     localStorage.clear();
     naSessao("s1");
-    falso.usuario.mockReset().mockResolvedValue({ data: { user: { app_metadata: { definir_senha: true } } }, error: null });
+    falso.rpc.mockReset().mockResolvedValue({ data: [{ valida: false, operacao: null }], error: null });
     falso.invoke.mockReset();
     falso.refresh.mockReset().mockResolvedValue({ error: null });
     falso.vinculos.mockReset().mockReturnValue([]);
@@ -309,7 +298,7 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     respostas[1]({ data: null, error: new Error("rede") });
     const resB = await abaB;
     expect(resB).toMatchObject({ sucesso: false, hint: null, operacao: opB });
-    comProva("s1", opA);
+    comProva(opA);
     expect(await senhaGravada(opB)).toBe("outra");
     expect(marcas("s1")).toEqual([]);
   });
@@ -346,7 +335,7 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
 
   it("sem marca: nada pendente, sem consultar a prova", async () => {
     expect(await senhaSemResposta()).toBeNull();
-    expect(falso.usuario).not.toHaveBeenCalled();
+    expect(falso.rpc).not.toHaveBeenCalled();
   });
 
   it("marcas desta sessão sem a prova: incerta; com uma prova da sessão (de qualquer operação): nada pendente, e todas saem", async () => {
@@ -355,15 +344,21 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     expect(await senhaSemResposta()).toBe("incerta");
     expect(marcas("s1")).toHaveLength(2);
 
+    // Prova de antes, que o banco não dá mais por válida (senha trocada fora
+    // do fluxo): as marcas ficam.
+    falso.rpc.mockResolvedValue({ data: [{ valida: false, operacao: null }], error: null });
+    expect(await senhaSemResposta()).toBe("incerta");
+    expect(marcas("s1")).toHaveLength(2);
+
     // O banco recusa as outras operações enquanto a prova de op2 vale.
-    comProva("s1", "op2");
+    comProva("op2");
     expect(await senhaSemResposta()).toBeNull();
     expect(marcas("s1")).toEqual([]);
   });
 
   it("prova que não dá para conferir (sem conexão): incerta", async () => {
     por("s1", "op1");
-    falso.usuario.mockResolvedValue({ data: { user: null }, error: new Error("rede") });
+    falso.rpc.mockResolvedValue({ data: null, error: new Error("rede") });
     expect(await senhaSemResposta()).toBe("incerta");
   });
 
@@ -461,59 +456,71 @@ describe("convites: aceite a caminho guardado na aba (sessionStorage)", () => {
 });
 
 describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)", () => {
+  /** Respostas de sessao_precisa_renovar, na ordem. */
+  const precisa = (...respostas: (boolean | Error)[]) => {
+    for (const r of respostas) {
+      falso.rpc.mockResolvedValueOnce(r instanceof Error ? { data: null, error: r } : { data: r, error: null });
+    }
+  };
   beforeEach(() => {
     vi.useFakeTimers();
     falso.refresh.mockReset().mockResolvedValue({ error: null });
-    falso.vinculos.mockReset();
+    falso.rpc.mockReset();
   });
   afterEach(() => vi.useRealTimers());
 
   it("sem sessão (quem ainda vai entrar): não renova e segue para o login", async () => {
     falso.semSessao.valor = true;
-    falso.refresh.mockResolvedValue({ error: new Error("sem sessão") });
     try {
       await expect(renovarSeFaltar()).resolves.toBe(true);
       expect(falso.refresh).not.toHaveBeenCalled();
+      expect(falso.rpc).not.toHaveBeenCalled();
     } finally {
       falso.semSessao.valor = false;
     }
   });
 
-  it("todos os vínculos já valem: não renova", async () => {
-    falso.vinculos.mockReturnValue([valendo("a"), valendo("b", "admin")]);
-    await renovarSeFaltar();
+  it("o banco diz que nada falta: não renova", async () => {
+    precisa(false);
+    await expect(renovarSeFaltar()).resolves.toBe(true);
+    expect(falso.rpc).toHaveBeenCalledWith("sessao_precisa_renovar");
     expect(falso.refresh).not.toHaveBeenCalled();
   });
 
-  it("vínculo aceito que o token ainda não enxerga (renovação perdida, em qualquer aba): renova até valer", async () => {
-    falso.vinculos
-      .mockReturnValueOnce([valendo("a"), antesDoMarco("b")])
-      .mockReturnValueOnce([valendo("a"), antesDoMarco("b")])
-      .mockReturnValue([valendo("a"), valendo("b")]);
+  it("vínculo que só falta o token novo (renovação perdida, em qualquer aba): renova até o banco dizer que nada falta", async () => {
+    precisa(true, true, false);
     const renovando = renovarSeFaltar();
-    await vi.advanceTimersByTimeAsync(1000);
-    await renovando;
-    expect(falso.refresh).toHaveBeenCalledTimes(2);
-  });
-
-  it("vínculo que não vale nesta sessão de propósito: a última renovação chega sem erro, e segue (true)", async () => {
-    falso.vinculos.mockReturnValue([valendo("a"), antesDoMarco("b")]);
-    const renovando = renovarSeFaltar();
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(2000);
     await expect(renovando).resolves.toBe(true);
     expect(falso.refresh).toHaveBeenCalledTimes(2);
   });
 
+  it("refresh sem erro, mas o banco ainda pede renovação: false (o painel não abre com a lista incompleta)", async () => {
+    precisa(true, true, true);
+    const renovando = renovarSeFaltar();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(renovando).resolves.toBe(false);
+    expect(falso.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("consulta ao banco que falha: tenta de novo; sem resposta, false", async () => {
+    precisa(new Error("rede"), false);
+    const primeira = renovarSeFaltar();
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(primeira).resolves.toBe(true);
+    expect(falso.refresh).not.toHaveBeenCalled();
+
+    falso.rpc.mockReset().mockResolvedValue({ data: null, error: new Error("rede") });
+    const semResposta = renovarSeFaltar();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(semResposta).resolves.toBe(false);
+  });
+
   it("renovação que não chega (sem conexão): false, para o painel pedir a atualização", async () => {
-    falso.vinculos.mockReturnValue([antesDoMarco("b")]);
+    falso.rpc.mockResolvedValue({ data: true, error: null });
     falso.refresh.mockRejectedValue(new Error("rede"));
     const renovando = renovarSeFaltar();
     await vi.advanceTimersByTimeAsync(5000);
     await expect(renovando).resolves.toBe(false);
-
-    falso.refresh.mockReset().mockResolvedValueOnce({ error: null }).mockResolvedValue({ error: new Error("rede") });
-    const deNovo = renovarSeFaltar();
-    await vi.advanceTimersByTimeAsync(5000);
-    await expect(deNovo).resolves.toBe(false);
   });
 });

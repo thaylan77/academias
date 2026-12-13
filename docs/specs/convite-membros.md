@@ -392,8 +392,11 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   a gravou: outra operação (outra aba, com outra senha) ou uma chamada sem
   operação (versão anterior da função) recebe `senha_ja_definida`, sem
   gravar. A senha atual repetida continua `senha_repetida`.
-  Resposta perdida (sem código): o front confere a prova desta sessão.
-  Prova desta operação: a senha está salva. Prova de outra operação: outra
+  Resposta perdida (sem código): o front pergunta ao banco
+  (`minha_prova_de_senha`) se a prova da sessão do token vale (é desta
+  sessão, a senha atual é a comprovada e `definir_senha` saiu) e de qual
+  operação ela é. O `app_metadata` sozinho não basta: uma troca de senha
+  fora do fluxo invalida a prova sem limpá-lo. Prova desta operação: a senha está salva. Prova de outra operação: outra
   aba criou a senha, e esta tentativa não grava mais (a tela avisa, como
   em `senha_ja_definida`). Sem prova, a tentativa pode ainda chegar ao
   banco, então a sessão não grava outra senha, nem depois de recarregar a
@@ -403,8 +406,8 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   decide só pelas chaves da sessão atual e não apaga as de outra sessão, a
   não ser depois de 24 horas. A marca sai com a resposta definitiva
   (sucesso, ou recusa que garante que nada foi gravado); com uma prova da
-  sessão encontrada, saem todas as da sessão (o banco recusa as outras
-  operações). `erro_interno` (a função pode ter perdido a resposta do
+  sessão valendo, saem todas as da sessão (o banco recusa as outras
+  operações enquanto ela vale). `erro_interno` (a função pode ter perdido a resposta do
   banco) e código desconhecido contam como resposta perdida.
   O aceite enviado e ainda sem desfecho fica no `sessionStorage` da aba
   (chave por sessão e convite): sobrevive à recarga, mas cada aba tem o
@@ -413,13 +416,14 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   `ja_membro`). Na carga, o painel e a tela repetem o aceite dessa marca
   antes de seguir (a repetição espera a tentativa em andamento).
   A renovação que falta depois de uma gravação o painel descobre pelo
-  banco: antes de listar as academias, se algum vínculo de equipe ativo
-  ainda não vale para o token, renova até 2 vezes (`renovarSeFaltar`).
-  Se a última renovação chegou sem erro, abre com os vínculos que valem (um
-  vínculo aceito numa sessão mais nova não vale nesta de propósito); se não
-  chegou (sem conexão), pede para atualizar a sessão antes de abrir.
-  Vínculo aceito que a equipe desativou ou removeu antes da renovação
-  encerra a espera (a própria linha o login sempre lê).
+  banco: antes de listar as academias, pergunta `sessao_precisa_renovar`
+  (algum vínculo de equipe ativo só não vale para o token por ser de antes
+  do marco) e, se sim, renova e pergunta de novo, até 2 renovações
+  (`renovarSeFaltar`). Vínculo que esta sessão não pode ativar (aceito
+  numa sessão mais nova, prova de senha invalidada), desativado ou
+  removido o banco não conta. Se o banco ainda pede renovação depois
+  disso, ou não responde (sem conexão), o painel pede para atualizar a
+  sessão antes de abrir: não abre com a lista incompleta.
   Na senha incerta, a única saída é pedir um link novo (link
   mágico para `/painel/convites`, sem criar conta, porque o do convite é
   de uso único) e sair de todos os aparelhos (`signOut` global). Como a

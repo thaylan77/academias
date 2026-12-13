@@ -168,35 +168,34 @@ export async function renovarSessao(academiaId?: string): Promise<boolean> {
 }
 
 /**
- * Na carga do painel: algum vínculo de equipe ativo deste login ainda não
- * vale para o token? Acontece quando a renovação depois de um aceite ou de
- * uma senha não chegou (página recarregada, outra aba, conexão caída). Quem
- * decide é o banco, sem marca no navegador: renova até 2 vezes, com 1
- * segundo entre elas. Um vínculo que de propósito não vale nesta sessão
- * (aceito numa sessão mais nova) não muda com a renovação: se a última
- * renovação (já depois do segundo do marco) chegou sem erro, o painel abre
- * com os que valem. false: a renovação não chegou (sem conexão), e o painel
- * pede para atualizar a sessão antes de abrir. Sem sessão: true (o painel
- * mostra o login).
+ * Na carga do painel: algum vínculo de equipe ativo deste login só não vale
+ * para o token por ser de antes do marco? Acontece quando a renovação
+ * depois de um aceite ou de uma senha não chegou (página recarregada, outra
+ * aba, conexão caída). Quem decide é o banco (sessao_precisa_renovar), sem
+ * marca no navegador: renova e pergunta de novo, até 2 renovações com 1
+ * segundo entre elas. Um vínculo que esta sessão não pode ativar (aceito
+ * numa sessão mais nova, prova de senha invalidada) o banco não conta.
+ * true: nada falta (o painel abre). false: o banco ainda pede renovação, ou
+ * não respondeu (sem conexão), e o painel pede para atualizar a sessão
+ * antes de abrir. Sem sessão: true (o painel mostra o login).
  */
 export async function renovarSeFaltar(): Promise<boolean> {
   if (!supabase) return true;
   // Sem sessão não há o que renovar: a carga segue para o login.
   const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
   if (!erroSessao && !sessao?.session) return true;
-  if (await vinculosValendo().catch(() => false)) return true;
-  let renovou = false;
-  for (let tentativa = 0; tentativa < 2; tentativa++) {
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
-      const { error } = await supabase.auth.refreshSession();
-      renovou = !error;
-      if (renovou && (await vinculosValendo())) return true;
+      const { data, error } = await supabase.rpc("sessao_precisa_renovar");
+      if (error) continue;
+      if (data !== true) return true;
+      if (tentativa < 2) await supabase.auth.refreshSession();
     } catch {
-      renovou = false;
+      /* tenta de novo */
     }
   }
-  return renovou;
+  return false;
 }
 
 // Aceite enviado nesta aba e ainda sem desfecho, guardado no sessionStorage:
@@ -268,9 +267,6 @@ export async function meuConviteAceito(conviteId: string): Promise<boolean> {
   if (error) throw error;
   return data === true;
 }
-
-// Métodos de login que provam a posse do e-mail (os mesmos do aceite no banco).
-const METODOS_DE_LINK = ["otp", "magiclink", "invite", "recovery", "email/signup", "email_change"];
 
 function claimsDoToken(token: string): Record<string, unknown> | null {
   try {
@@ -381,34 +377,20 @@ export async function senhaResolvida(): Promise<boolean> {
 }
 
 /**
- * A prova de senha da sessão do token atual: mesma conferência do aceite no
- * banco (menos o hash, que o front não lê): a prova é desta sessão, de depois
- * do login pelo link, e a marca definir_senha saiu. Devolve a operação que a
- * gravou (null se gravada sem operação), ou null sem prova. Só a marca
- * ausente não basta: a tela também pede a senha quando falta a prova numa
- * conta sem a marca.
+ * A prova de senha da sessão do token atual, conferida pelo banco
+ * (minha_prova_de_senha): é desta sessão, a senha atual é a comprovada (uma
+ * troca fora do fluxo a invalida sem limpar o app_metadata) e a marca
+ * definir_senha saiu. Devolve a operação que a gravou (null se gravada sem
+ * operação), ou null sem prova valendo.
  */
 async function provaDaSessao(): Promise<{ sessaoId: string; operacao: string | null } | null> {
   if (!supabase) return null;
-  const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
-  if (erroSessao) throw erroSessao;
-  const claims = sessao.session ? claimsDoToken(sessao.session.access_token) : null;
-  const sessaoId = typeof claims?.session_id === "string" ? claims.session_id : null;
-  const amr = Array.isArray(claims?.amr) ? (claims.amr as { method?: unknown; timestamp?: unknown }[]) : [];
-  const links = amr
-    .filter((a) => typeof a.method === "string" && METODOS_DE_LINK.includes(a.method))
-    .map((a) => Number(a.timestamp))
-    .filter((t) => Number.isFinite(t));
-  if (!sessaoId || links.length === 0) return null;
-  const { data, error } = await supabase.auth.getUser();
+  const sessaoId = await idDaSessao();
+  if (!sessaoId) return null;
+  const { data, error } = await supabase.rpc("minha_prova_de_senha");
   if (error) throw error;
-  const app = data.user?.app_metadata ?? {};
-  const valida =
-    app.definir_senha !== true &&
-    app.senha_redefinida_sessao === sessaoId &&
-    Number(app.senha_redefinida_em) >= Math.max(...links);
-  if (!valida) return null;
-  return { sessaoId, operacao: typeof app.senha_operacao === "string" ? app.senha_operacao : null };
+  const prova = data?.[0];
+  return prova?.valida ? { sessaoId, operacao: prova.operacao ?? null } : null;
 }
 
 /**

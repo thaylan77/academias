@@ -738,6 +738,11 @@ isOneToOne: false
 "meu_convite_aceito":
 { Args: { "p_convite_id": string }; Returns: boolean
                            },
+"minha_prova_de_senha":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "operacao": string,"valida": boolean
+            }[]
+                           },
 "meus_convites":
 { Args: Record<PropertyKey, never>; Returns: {
               "academia_ativa": boolean,"academia_id": string,"academia_nome": string,"convite_id": string,"expira_em": string,"papel": string
@@ -769,6 +774,9 @@ isOneToOne: false
                            },
 "salvar_turma":
 { Args: { "p_academia_id": string,"p_dados": Json,"p_turma_id"?: string }; Returns: string
+                           },
+"sessao_precisa_renovar":
+{ Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "sessao_elegivel":
 { Args: { "p_iat": number,"p_sessao": string,"p_sessao_aceite": string,"p_user_id": string,"p_vale": string }; Returns: boolean
