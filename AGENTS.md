@@ -83,6 +83,13 @@ deno test --frozen --no-prompt tests/*_test.ts   # Auth simulado
   Antes do `db push` que trouxer o convite, confira a versão em
   `GET /auth/v1/health` (com a chave publishable). Versão mais antiga: não
   aplique e avise o dono do projeto.
+- **Ordem da publicação:** migrations (`db push`) e Edge Functions
+  (`functions deploy`) antes de publicar o front que depende delas. Antes de
+  liberar o front, confira que as RPCs novas respondem pelo PostgREST (uma
+  chamada com a chave publishable que não devolva `PGRST202`) e abra o
+  painel com um login de vínculo anterior ao PR. O front tolera a falta das
+  leituras de apoio (`sessao_precisa_renovar`, `vinculo_espera_prova`),
+  mas não das gravações.
 - Edge Functions: depois do merge que as mudar, na mesma pasta,
   `npx supabase@2.119.0 functions deploy convidar-membro concluir-senha`. A
   `convidar-membro` precisa do segredo `SITE_URL` (a URL pública do painel,

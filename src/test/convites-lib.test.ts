@@ -574,6 +574,13 @@ describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)",
     }
   });
 
+  it("banco ainda sem a função (front antes da migration): segue sem renovar, uma chamada só", async () => {
+    falso.rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202", message: "not found" } });
+    await expect(renovarSeFaltar()).resolves.toBe(true);
+    expect(falso.rpc).toHaveBeenCalledTimes(1);
+    expect(falso.refresh).not.toHaveBeenCalled();
+  });
+
   it("o banco diz que nada falta: não renova", async () => {
     precisa(false);
     await expect(renovarSeFaltar()).resolves.toBe(true);
@@ -669,6 +676,11 @@ describe("convites: situacaoDaConta (vínculo que espera a prova)", () => {
     falso.rpc.mockResolvedValue({ data: true, error: null });
     expect(await situacaoDaConta()).toMatchObject({ sessao: true, definirSenha: false, esperaProva: true });
     expect(falso.rpc).toHaveBeenCalledWith("vinculo_espera_prova");
+  });
+
+  it("banco ainda sem a função (PGRST202): segue sem o atalho", async () => {
+    falso.rpc.mockResolvedValue({ data: null, error: { code: "PGRST202", message: "not found" } });
+    expect(await situacaoDaConta()).toMatchObject({ sessao: true, esperaProva: false });
   });
 
   it("falha da consulta é erro, não 'sem prova pendente'", async () => {

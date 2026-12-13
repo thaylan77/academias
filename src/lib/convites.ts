@@ -35,6 +35,14 @@ export type SituacaoDaConta =
  * Sessão que o Auth recusa (revogada, vencida) conta como sem sessão: a
  * tela pede o link de novo. Falha de rede ou do servidor é erro.
  */
+/**
+ * A RPC não existe no banco (PostgREST PGRST202): o front chegou antes da
+ * migration. Só as leituras de apoio toleram isso; nenhuma gravação.
+ */
+export function funcaoAusente(error: { code?: string } | null | undefined): boolean {
+  return error?.code === "PGRST202";
+}
+
 export async function situacaoDaConta(): Promise<SituacaoDaConta> {
   if (!supabase) return { sessao: false };
   const { data, error } = await supabase.auth.getSession();
@@ -52,7 +60,8 @@ export async function situacaoDaConta(): Promise<SituacaoDaConta> {
   if (!auth.user) return { sessao: false };
   const claims = claimsDoToken(data.session.access_token);
   const { data: espera, error: erroEspera } = await supabase.rpc("vinculo_espera_prova");
-  if (erroEspera) throw erroEspera;
+  // Banco ainda sem a função: sem como saber, a tela segue sem o atalho.
+  if (erroEspera && !funcaoAusente(erroEspera)) throw erroEspera;
   return {
     sessao: true,
     definirSenha: auth.user.app_metadata?.definir_senha === true,
@@ -260,6 +269,9 @@ export async function renovarSeFaltar(): Promise<boolean> {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
       const { data, error } = await supabase.rpc("sessao_precisa_renovar");
+      // Banco ainda sem a função (front publicado antes da migration): não há
+      // marco a renovar que o painel saiba; segue e o RLS decide o acesso.
+      if (error && funcaoAusente(error)) return true;
       if (error) continue;
       if (data !== true) return true;
       if (tentativa < 2) await supabase.auth.refreshSession();
