@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { ConvitesTela } from "../pages/painel/convites";
 import * as lib from "../lib/convites";
 
@@ -361,6 +361,40 @@ describe("Painel: /painel/convites", () => {
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
   });
 
+  it("login trocado em outra aba: a tela trava, e o link novo pendente não sai de todos os aparelhos", async () => {
+    let trocar!: () => void;
+    const observar = vi.spyOn(lib, "observarTrocaDeSessao").mockImplementation((_s, fn) => {
+      trocar = fn;
+      return () => {};
+    });
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
+    vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    let enviado!: (r: { sucesso: true; email: string }) => void;
+    const link = vi.spyOn(lib, "enviarLinkNovo").mockImplementation(() => new Promise((r) => (enviado = r)));
+    const aoSairDeTodos = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    await waitFor(() => expect(link).toHaveBeenCalledWith("s1"));
+    expect(observar).toHaveBeenCalledWith("s1", expect.any(Function));
+    act(() => trocar());
+    expect(await screen.findByText(/O login mudou em outra aba/)).toBeInTheDocument();
+    await act(async () => enviado({ sucesso: true, email: "ana@a.test" }));
+    expect(aoSairDeTodos).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Continuar com o login atual" })).toBeInTheDocument();
+  });
+
+  it("link novo com a mesma sessão: a saída global vai presa a ela", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
+    vi.spyOn(lib, "senhaSemResposta").mockResolvedValue("incerta");
+    vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue(LINK_NOVO);
+    const aoSairDeTodos = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    await waitFor(() => expect(aoSairDeTodos).toHaveBeenCalledWith(expect.stringContaining("ana@a.test"), "s1"));
+  });
+
   it("a senha vai só pela sessão que abriu a tela", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s-da-tela" });
     const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(lib.recusaComHint("sessao_trocada"));
@@ -467,7 +501,7 @@ describe("Painel: /painel/convites", () => {
     fireEvent.click(screen.getByRole("button", { name: "Receber um link novo" }));
     await waitFor(() => expect(aoSairDeTodos).toHaveBeenCalledTimes(1));
     expect(link).toHaveBeenCalledTimes(1);
-    expect(aoSairDeTodos).toHaveBeenCalledWith(expect.stringContaining("ana@a.test"));
+    expect(aoSairDeTodos).toHaveBeenCalledWith(expect.stringContaining("ana@a.test"), undefined);
   });
 
   it("link novo que não sai: mostra o erro e não sai (a sessão segue travada)", async () => {

@@ -15,6 +15,8 @@ import {
   recusarConvite,
   renovarSeFaltar,
   renovarSessao,
+  MSG_LOGIN_TROCADO,
+  observarTrocaDeSessao,
   recusaComHint,
   senhaGravada,
   senhaResolvida,
@@ -32,6 +34,8 @@ type Estado =
   | { fase: "carregando" }
   | { fase: "erro" }
   | { fase: "sem_sessao" }
+  // O login mudou (outra aba): nenhuma ação da sessão anterior segue.
+  | { fase: "login_trocado" }
   | { fase: "pronto"; definirSenha: boolean; convites: MeuConvite[]; sessaoId?: string };
 
 // Aviso preso a um convite, ao formulário da senha ou ao topo da tela
@@ -146,7 +150,7 @@ export const ConvitesTela: React.FC<{
   aoIrParaPainel: () => void;
   aoGravar?: (fim: Promise<RenovacaoQueFalta>) => void;
   gravacaoAnterior?: Promise<RenovacaoQueFalta>;
-  aoSairDeTodos?: (aviso: string) => void;
+  aoSairDeTodos?: (aviso: string, sessaoEsperada?: string) => void;
 }> = ({ aoAceitar, aoIrParaPainel, aoGravar, gravacaoAnterior, aoSairDeTodos }) => {
   // Roda a gravação e a entrega ao painel antes de esperar por ela.
   const gravando = (fazer: () => Promise<RenovacaoQueFalta>) => {
@@ -162,6 +166,9 @@ export const ConvitesTela: React.FC<{
   const geracao = useRef(0);
   // Trava síncrona: dois cliques antes do próximo render não disparam duas ações.
   const emAndamento = useRef(false);
+  // A sessão com que a tela carregou deixou de ser a do navegador (saída, ou
+  // outro login em qualquer aba): nenhuma ação começa nem continua.
+  const loginTrocado = useRef(false);
   // Tela ainda montada: ação que termina depois de sair da rota ou de trocar
   // de login (a chave remonta a tela) não abre academia nenhuma.
   const viva = useRef(true);
@@ -251,7 +258,7 @@ export const ConvitesTela: React.FC<{
 
   // Roda uma ação por vez, sempre liberando os botões no fim.
   const executar = async (acao: () => Promise<void>) => {
-    if (emAndamento.current) return;
+    if (emAndamento.current || loginTrocado.current) return;
     emAndamento.current = true;
     setOcupado(true);
     setAviso(null);
@@ -264,6 +271,22 @@ export const ConvitesTela: React.FC<{
       setOcupado(false);
     }
   };
+
+  // Login trocado em outra aba: trava a tela até a pessoa seguir com o login
+  // atual (nova carga, com a sessão nova).
+  const sessaoDaTela = estado.fase === "pronto" ? estado.sessaoId : undefined;
+  useEffect(() => {
+    if (!sessaoDaTela) return;
+    loginTrocado.current = false;
+    return observarTrocaDeSessao(sessaoDaTela, () => {
+      if (loginTrocado.current) return;
+      loginTrocado.current = true;
+      geracao.current++;
+      setPendente(null);
+      setAviso(null);
+      setEstado({ fase: "login_trocado" });
+    });
+  }, [sessaoDaTela]);
 
   // Sessão recusada pelo servidor: a tela pede o link de novo.
   const tratarSemSessao = (res: Resultado) => {
@@ -287,6 +310,27 @@ export const ConvitesTela: React.FC<{
         </Alert>
         <Button variant="outline" size="sm" className="mt-4" onClick={() => { setEstado({ fase: "carregando" }); carregar(); }}>
           Tentar de novo
+        </Button>
+      </Coluna>
+    );
+  }
+
+  if (estado.fase === "login_trocado") {
+    return (
+      <Coluna>
+        <h1 className="text-2xl font-extrabold text-white">Seus convites</h1>
+        <p role="alert" className="mt-3 text-sm text-zinc-300">{MSG_LOGIN_TROCADO}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-4"
+          onClick={() => {
+            loginTrocado.current = false;
+            setEstado({ fase: "carregando" });
+            carregar();
+          }}
+        >
+          Continuar com o login atual
         </Button>
       </Coluna>
     );
@@ -484,14 +528,19 @@ export const ConvitesTela: React.FC<{
 
   // Senha incerta: o link do convite já foi usado. Manda um link novo e só
   // então sai de todos os aparelhos; sem o link, a sessão continua (travada).
+  // Tudo pela sessão da tela: o link vai para o e-mail dela e a saída global
+  // revoga só ela (e as do mesmo login). Tela fechada ou login trocado no
+  // meio: para.
   const pedirLinkNovo = () =>
     executar(async () => {
-      const res = await enviarLinkNovo();
+      const sessao = estado.sessaoId;
+      const res = await enviarLinkNovo(sessao);
+      if (!viva.current || loginTrocado.current) return;
       if (!res.sucesso) {
         setAviso({ linha: "pendente", tipo: "erro", texto: res.mensagem });
         return;
       }
-      aoSairDeTodos?.(avisoDoLinkNovo(res.email));
+      aoSairDeTodos?.(avisoDoLinkNovo(res.email), sessao);
     });
 
   // Renova de novo, sem repetir a senha nem o aceite. No aceite incerto,

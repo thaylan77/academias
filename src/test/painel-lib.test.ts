@@ -381,6 +381,51 @@ describe("Academias do login", () => {
     expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "global" });
   });
 
+  describe("sair global presa a uma sessão (senha incerta)", () => {
+    const tokenDa = (sessao: string) =>
+      `x.${btoa(JSON.stringify({ session_id: sessao })).replace(/=+$/, "")}.y`;
+    const comSessoes = (...sessoes: string[]) => {
+      const cliente = clienteFalso(VINCULOS, {});
+      for (const s of sessoes) {
+        cliente.auth.getSession.mockResolvedValueOnce({ data: { session: { access_token: tokenDa(s) } }, error: null });
+      }
+      const admin = { signOut: vi.fn().mockResolvedValue({ data: null, error: null }) };
+      (cliente.auth as unknown as { admin: typeof admin }).admin = admin;
+      return { cliente, admin };
+    };
+
+    it("revoga com o token da sessão esperada e limpa este navegador", async () => {
+      const { cliente, admin } = comSessoes("s1", "s1");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(admin.signOut).toHaveBeenCalledWith(tokenDa("s1"), "global");
+      expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+    });
+
+    it("login trocado em outra aba antes da saída: não revoga nada", async () => {
+      const { cliente, admin } = comSessoes("s2");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe("sessao_trocada");
+      expect(admin.signOut).not.toHaveBeenCalled();
+      expect(cliente.auth.signOut).not.toHaveBeenCalled();
+    });
+
+    it("login trocado durante a revogação: a sessão nova fica neste navegador", async () => {
+      const { cliente, admin } = comSessoes("s1", "s2");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(admin.signOut).toHaveBeenCalledWith(tokenDa("s1"), "global");
+      expect(cliente.auth.signOut).not.toHaveBeenCalled();
+    });
+
+    it("revogação que falha: avisa (a sessão pode ter ficado)", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      admin.signOut.mockResolvedValue({ data: null, error: { status: 0 } });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+    });
+  });
+
   it("sair avisa quando a sessão pode ter ficado guardada (erro devolvido ou lançado)", async () => {
     const comErro = clienteFalso(VINCULOS, {});
     // Token vencido e renovação falhando: o SDK devolve erro sem remover a sessão.

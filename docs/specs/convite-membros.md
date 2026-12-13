@@ -430,6 +430,14 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   removido o banco não conta. Se o banco ainda pede renovação depois
   disso, ou não responde (sem conexão), o painel pede para atualizar a
   sessão antes de abrir: não abre com a lista incompleta.
+  Login trocado em outra aba: a tela de convites guarda a sessão com que
+  carregou e trava assim que a sessão do navegador muda (saída, ou outro
+  login em qualquer aba; a renovação do token não conta), com "Continuar
+  com o login atual". Nenhuma ação da sessão anterior começa nem continua.
+  O link novo e a saída global da senha incerta vão presos à sessão da
+  tentativa: o link só sai para o e-mail dela, e a revogação usa o token
+  dela (`auth.admin.signOut(token, "global")`), nunca o que o navegador
+  tiver na hora; com o login já trocado, nada é revogado.
   Na senha incerta, a tela oferece conferir de novo (consulta a prova, sem
   reenviar a senha; só a prova no banco libera) e pedir um link novo (link
   mágico para `/painel/convites`, sem criar conta, porque o do convite é

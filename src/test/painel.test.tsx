@@ -870,13 +870,14 @@ describe("Painel da equipe: convites", () => {
 
   it("senha incerta e depois Voltar: leitura sem prova não abre o painel; só o link novo, que sai de todas as sessões", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
     const definir = vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
     vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
     const prova = vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(true);
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
+    vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
     vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     abrir("/painel/convites");
     render(<PainelApp />);
@@ -898,19 +899,20 @@ describe("Painel da equipe: convites", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Receber um link novo" }));
     await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
-    expect(sair).toHaveBeenCalledWith("global");
+    expect(sair).toHaveBeenCalledWith("global", "s1");
     expect(screen.getByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
     expect(definir).toHaveBeenCalledTimes(1);
   });
 
   it("senha incerta na tela de convites: o link novo do aviso sai de todas as sessões e a tela de login avisa", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
     vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
     vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
     vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
+    vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
     vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     abrir("/painel/convites");
     render(<PainelApp />);
@@ -922,17 +924,18 @@ describe("Painel da equipe: convites", () => {
 
     fireEvent.click(within(aviso).getByRole("button", { name: "Receber um link novo" }));
     await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
-    expect(sair).toHaveBeenCalledWith("global");
+    expect(sair).toHaveBeenCalledWith("global", "s1");
     expect(screen.getByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
   });
 
   it("senha incerta e depois Voltar: link novo que não sai mostra o erro e não sai", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
     vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
     vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
     vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
+    vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
     vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "Não foi possível enviar o link. Verifique a conexão e tente de novo." });
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
     abrir("/painel/convites");
@@ -952,11 +955,12 @@ describe("Painel da equipe: convites", () => {
 
   it("senha incerta: a saída global que falha é repetida global, com o aviso do link, sem outro e-mail", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
-    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
     vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
     vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
     vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
+    vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
     const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     abrir("/painel/convites");
@@ -969,7 +973,7 @@ describe("Painel da equipe: convites", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Tentar sair de novo" }));
     await waitFor(() => expect(screen.getByText("Painel da equipe")).toBeInTheDocument());
-    expect(sair.mock.calls).toEqual([["global"], ["global"]]);
+    expect(sair.mock.calls).toEqual([["global", "s1"], ["global", "s1"]]);
     expect(link).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
   });

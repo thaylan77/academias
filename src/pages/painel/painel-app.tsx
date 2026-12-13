@@ -22,6 +22,7 @@ import {
   aceiteNaAba,
   avisoDoLinkNovo,
   enviarLinkNovo,
+  idDaSessao,
   listarMeusConvites,
   renovarSeFaltar,
   renovarSessao,
@@ -85,7 +86,10 @@ type Estado =
   | { fase: "falha_ao_carregar" }
   // `global` e `aviso`: a saída que falhou era a da senha incerta (o link novo
   // já foi enviado); a nova tentativa repete a mesma saída, sem outro e-mail.
-  | { fase: "falha_ao_sair"; global?: true; aviso?: string }
+  | { fase: "falha_ao_sair"; global?: true; aviso?: string; sessaoEsperada?: string }
+  // Saída global da sessão da senha incerta com o login já trocado em outra
+  // aba: nada foi revogado.
+  | { fase: "login_trocado" }
   // Há sessão, mas o login não é da equipe de nenhuma academia: quem chegou
   // por um convite e ainda não aceitou, ou quem foi desativado.
   | { fase: "sem_equipe" }
@@ -296,17 +300,21 @@ export const PainelApp: React.FC = () => {
 
   // `global`: encerra no servidor todas as sessões do login (senha incerta).
   // `aviso`: mostrado na tela de login (o link novo da senha incerta).
-  const encerrar = async (escopo: "local" | "global", aviso?: string) => {
+  const encerrar = async (escopo: "local" | "global", aviso?: string, sessaoEsperada?: string) => {
     saindo.current = true;
     geracao.current++;
     gravacao.current = null;
-    let saiu = false;
+    let saiu: boolean | "sessao_trocada" = false;
     try {
-      saiu = await sairDoPainel(escopo);
+      saiu = await sairDoPainel(escopo, sessaoEsperada);
     } finally {
       // Invalida também a carga que um aceite tenha começado durante a espera.
       geracao.current++;
       saindo.current = false;
+    }
+    if (saiu === "sessao_trocada") {
+      setEstado({ fase: "login_trocado" });
+      return;
     }
     guardarAcademia(null);
     // Saindo de /painel/convites, a troca de rota não relê: falha_ao_sair
@@ -319,11 +327,16 @@ export const PainelApp: React.FC = () => {
     setEstado(
       saiu
         ? { fase: "login", ...(aviso ? { aviso } : {}) }
-        : { fase: "falha_ao_sair", ...(escopo === "global" ? { global: true as const } : {}), ...(aviso ? { aviso } : {}) }
+        : {
+            fase: "falha_ao_sair",
+            ...(escopo === "global" ? { global: true as const } : {}),
+            ...(aviso ? { aviso } : {}),
+            ...(sessaoEsperada ? { sessaoEsperada } : {}),
+          }
     );
   };
   const sair = () => encerrar("local");
-  const sairDeTodos = (aviso?: string) => encerrar("global", aviso);
+  const sairDeTodos = (aviso?: string, sessaoEsperada?: string) => encerrar("global", aviso, sessaoEsperada);
 
   // Login pelo formulário. O resultado só vale se nada mudou enquanto ele
   // corria: nenhuma carga mais nova (saída, troca de usuário, outra tentativa)
@@ -413,16 +426,21 @@ export const PainelApp: React.FC = () => {
     const senhaIncerta = incerto && !academiaId;
     // O link do convite já foi usado: manda um novo e só então sai de todos
     // os aparelhos. Sem o link, fica aqui com o erro.
+    // Tudo pela sessão do clique: o link vai para o e-mail dela e a saída
+    // global revoga só ela (e as do mesmo login), nunca outro login.
     const pedirLinkNovo = async () => {
       const minha = ++geracao.current;
       setEstado({ fase: "sessao_pendente", incerto: true, enviandoLink: true });
-      const res = await enviarLinkNovo();
+      const sessao = (await idDaSessao().catch(() => null)) ?? undefined;
+      const res = sessao
+        ? await enviarLinkNovo(sessao)
+        : { sucesso: false as const, mensagem: "Não foi possível enviar o link. Verifique a conexão e tente de novo." };
       if (minha !== geracao.current) return;
       if (!res.sucesso) {
         setEstado({ fase: "sessao_pendente", incerto: true, erroDoLink: res.mensagem });
         return;
       }
-      await sairDeTodos(avisoDoLinkNovo(res.email));
+      await sairDeTodos(avisoDoLinkNovo(res.email), sessao);
     };
     const tentarDeNovo = () => {
       const minha = ++geracao.current;
@@ -483,6 +501,28 @@ export const PainelApp: React.FC = () => {
     );
   }
 
+  if (estado.fase === "login_trocado") {
+    return (
+      <Moldura aoSair={sair}>
+        <div role="alert" className="max-w-lg mx-auto border-l-2 border-red-500 pl-4">
+          <p className="text-sm text-zinc-200">
+            O login mudou em outra aba antes da saída, e nenhum aparelho foi desconectado. Continue com o login atual.
+          </p>
+        </div>
+        <div className="flex justify-center gap-3 mt-6">
+          <Button
+            onClick={() => {
+              setEstado({ fase: "carregando" });
+              void carregar();
+            }}
+          >
+            Continuar com o login atual
+          </Button>
+        </div>
+      </Moldura>
+    );
+  }
+
   if (estado.fase === "falha_ao_carregar") {
     return (
       <Moldura aoSair={sair}>
@@ -508,8 +548,9 @@ export const PainelApp: React.FC = () => {
   }
 
   if (estado.fase === "falha_ao_sair") {
-    const { global, aviso } = estado;
-    const sairDeNovo = () => (global ? sairDeTodos(aviso) : sair());
+    const { global, aviso, sessaoEsperada } = estado;
+    // A nova tentativa da saída global continua presa à mesma sessão.
+    const sairDeNovo = () => (global ? sairDeTodos(aviso, sessaoEsperada) : sair());
     return (
       <Moldura aoSair={sairDeNovo}>
         <Alert variant="destructive" role="alert" className="max-w-lg mx-auto">

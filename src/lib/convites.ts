@@ -287,9 +287,27 @@ function claimsDoToken(token: string): Record<string, unknown> | null {
   }
 }
 
+/** Mensagem de quando o login mudou em outra aba no meio de uma ação. */
+export const MSG_LOGIN_TROCADO = "O login mudou em outra aba. Continue com o login atual para ver os convites dele.";
+
 /** O session_id do token atual (a sessão que a concluir-senha trava). */
-async function idDaSessao(): Promise<string | null> {
+export async function idDaSessao(): Promise<string | null> {
   return (await sessaoDoToken())?.sessaoId ?? null;
+}
+
+/**
+ * Avisa quando a sessão deste navegador deixa de ser `esperada` (saída, ou
+ * entrada com outro login em qualquer aba: o Auth sincroniza as abas). A
+ * renovação do token mantém o session_id e não conta. Devolve a função que
+ * para de observar.
+ */
+export function observarTrocaDeSessao(esperada: string, aoTrocar: () => void): () => void {
+  if (!supabase) return () => {};
+  const { data } = supabase.auth.onAuthStateChange((_evento, sessao) => {
+    const claims = sessao ? claimsDoToken(sessao.access_token) : null;
+    if (claims?.session_id !== esperada) aoTrocar();
+  });
+  return () => data.subscription.unsubscribe();
 }
 
 /** O token atual e o session_id dele, lidos juntos (o mesmo token). */
@@ -505,13 +523,19 @@ export const avisoDoLinkNovo = (email: string) =>
  * Link novo para /painel/convites, para quem precisa sair da sessão da senha
  * incerta: o link do convite é de uso único. Não cria conta.
  */
-export async function enviarLinkNovo(): Promise<{ sucesso: true; email: string } | { sucesso: false; mensagem: string }> {
+export async function enviarLinkNovo(
+  sessaoEsperada?: string,
+): Promise<{ sucesso: true; email: string } | { sucesso: false; mensagem: string }> {
   const MSG = "Não foi possível enviar o link. Verifique a conexão e tente de novo.";
   if (!supabase) return { sucesso: false, mensagem: MSG };
   try {
     const { data } = await supabase.auth.getSession();
     const email = data.session?.user.email;
     if (!email) return { sucesso: false, mensagem: MSG };
+    // O link vai para o e-mail da sessão da tentativa, não de outro login.
+    if (sessaoEsperada && claimsDoToken(data.session!.access_token)?.session_id !== sessaoEsperada) {
+      return { sucesso: false, mensagem: MSG_LOGIN_TROCADO };
+    }
     const { error } = await supabase.auth.signInWithOtp({
       email,
       options: { shouldCreateUser: false, emailRedirectTo: `${window.location.origin}/painel/convites` },

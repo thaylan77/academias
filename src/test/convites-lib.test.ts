@@ -15,6 +15,8 @@ const falso = vi.hoisted(() => ({
   otp: vi.fn(),
   email: { valor: "ana@a.test" as string | undefined },
   semSessao: { valor: false },
+  aoMudarAuth: { fn: null as null | ((evento: string, sessao: { access_token: string } | null) => void) },
+  pararAuth: vi.fn(),
 }));
 
 vi.mock("../lib/supabase", () => ({
@@ -31,6 +33,10 @@ vi.mock("../lib/supabase", () => ({
       signInWithOtp: falso.otp,
       getUser: falso.usuario,
       refreshSession: falso.refresh,
+      onAuthStateChange: (fn: (evento: string, sessao: { access_token: string } | null) => void) => {
+        falso.aoMudarAuth.fn = fn;
+        return { data: { subscription: { unsubscribe: falso.pararAuth } } };
+      },
     },
     rpc: falso.rpc,
     functions: { invoke: falso.invoke },
@@ -53,6 +59,8 @@ import {
   enviarLinkNovo,
   esquecerAceite,
   meuConviteAceito,
+  MSG_LOGIN_TROCADO,
+  observarTrocaDeSessao,
   renovarSeFaltar,
   renovarSessao,
   senhaGravada,
@@ -221,6 +229,15 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
   it("limite de envios: pede para esperar", async () => {
     falso.otp.mockResolvedValue({ error: { status: 429 } });
     expect(await enviarLinkNovo()).toEqual({ sucesso: false, mensagem: expect.stringMatching(/Espere um minuto/) });
+  });
+
+  it("login trocado em outra aba: não manda o link para o e-mail do login novo", async () => {
+    falso.token.valor = tokenCom({ session_id: "s2" });
+    expect(await enviarLinkNovo("s1")).toEqual({ sucesso: false, mensagem: MSG_LOGIN_TROCADO });
+    expect(falso.otp).not.toHaveBeenCalled();
+    falso.token.valor = tokenCom({ session_id: "s1" });
+    falso.otp.mockResolvedValue({ error: null });
+    expect(await enviarLinkNovo("s1")).toEqual({ sucesso: true, email: "ana@a.test" });
   });
 
   it("falha de rede ou sessão sem e-mail: não envia", async () => {
@@ -559,5 +576,20 @@ describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)",
     const renovando = renovarSeFaltar();
     await vi.advanceTimersByTimeAsync(5000);
     await expect(renovando).resolves.toBe(false);
+  });
+});
+
+describe("convites: observarTrocaDeSessao (login trocado em qualquer aba)", () => {
+  it("avisa quando a sessão do navegador deixa de ser a esperada; renovação da mesma sessão não conta", () => {
+    const aoTrocar = vi.fn();
+    const parar = observarTrocaDeSessao("s1", aoTrocar);
+    falso.aoMudarAuth.fn!("TOKEN_REFRESHED", { access_token: tokenCom({ session_id: "s1" }) });
+    expect(aoTrocar).not.toHaveBeenCalled();
+    falso.aoMudarAuth.fn!("SIGNED_IN", { access_token: tokenCom({ session_id: "s2" }) });
+    expect(aoTrocar).toHaveBeenCalledTimes(1);
+    falso.aoMudarAuth.fn!("SIGNED_OUT", null);
+    expect(aoTrocar).toHaveBeenCalledTimes(2);
+    parar();
+    expect(falso.pararAuth).toHaveBeenCalled();
   });
 });

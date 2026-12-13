@@ -232,14 +232,48 @@ export async function entrarNoPainel(
  * com a resposta perdida: a tentativa que ainda chegar ao banco não encontra
  * mais a sessão e é recusada (convite_exige_link).
  */
-export async function sairDoPainel(escopo: "local" | "global" = "local"): Promise<boolean> {
+/**
+ * `sessaoEsperada` (saída global da senha incerta): revoga só essa sessão
+ * e as do mesmo login, com o token dela, e não com o que o navegador tiver
+ * na hora. Se o login mudou em outra aba, não revoga nada
+ * ("sessao_trocada"); a sessão local só é limpa se ainda for a esperada.
+ */
+export async function sairDoPainel(
+  escopo: "local" | "global" = "local",
+  sessaoEsperada?: string,
+): Promise<boolean | "sessao_trocada"> {
   sessaoDemo = false;
   if (!supabase) return true;
   try {
-    const { error } = await supabase.auth.signOut({ scope: escopo });
-    return !error;
+    if (!sessaoEsperada) {
+      const { error } = await supabase.auth.signOut({ scope: escopo });
+      return !error;
+    }
+    const daSessao = async () => {
+      const { data } = await supabase!.auth.getSession();
+      const token = data.session?.access_token;
+      return token && sessaoDoToken(token) === sessaoEsperada ? token : null;
+    };
+    const token = await daSessao();
+    if (!token) return "sessao_trocada";
+    const { error } = await supabase.auth.admin.signOut(token, escopo);
+    if (error) return false;
+    // A sessão revogada sai deste navegador; outro login que entrou durante
+    // a saída fica.
+    if (await daSessao()) await supabase.auth.signOut({ scope: "local" });
+    return true;
   } catch {
     return false;
+  }
+}
+
+function sessaoDoToken(token: string): string | null {
+  try {
+    const base64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+    return typeof claims?.session_id === "string" ? claims.session_id : null;
+  } catch {
+    return null;
   }
 }
 
