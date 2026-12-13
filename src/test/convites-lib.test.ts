@@ -260,6 +260,10 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
     expect(await pedirLinkDeAcesso("ninguem@a.test")).toEqual({ sucesso: true });
     falso.otp.mockResolvedValueOnce({ error: { status: 429 } });
     expect(await pedirLinkDeAcesso("ana@a.test")).toEqual({ sucesso: false, mensagem: expect.stringMatching(/Espere um minuto/) });
+    falso.otp.mockResolvedValueOnce({ error: { status: 408 } });
+    expect(await pedirLinkDeAcesso("ana@a.test")).toEqual({ sucesso: false, mensagem: expect.stringMatching(/tente de novo/) });
+    falso.otp.mockResolvedValueOnce({ error: { status: 500 } });
+    expect(await pedirLinkDeAcesso("ana@a.test")).toMatchObject({ sucesso: false });
     falso.otp.mockResolvedValueOnce({ error: { status: 0 } });
     expect(await pedirLinkDeAcesso("ana@a.test")).toMatchObject({ sucesso: false });
     falso.otp.mockRejectedValueOnce(new Error("rede"));

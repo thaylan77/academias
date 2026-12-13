@@ -468,7 +468,8 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   `/painel/convites` oferecem "Receber um link de acesso": o e-mail
   digitado recebe um link para `/painel/convites`, sem criar conta, e a
   resposta é a mesma com ou sem conta para o endereço (só o limite de
-  envios e a falha de conexão aparecem).
+  envios, o tempo esgotado e a falha de conexão ou do servidor aparecem,
+  para tentar de novo).
 
 **Dependência de ambiente:** o SMTP padrão do Supabase só entrega para os
 e-mails da equipe do projeto e tem limite baixo por hora. Para convidar
