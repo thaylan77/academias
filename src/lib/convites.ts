@@ -545,7 +545,8 @@ export async function confirmarAceite(academiaId: string): Promise<Resultado> {
   return { sucesso: true, sessaoRenovada: await renovarSessao(academiaId).catch(() => false) };
 }
 
-export type ResultadoDoFator = { sucesso: true } | { sucesso: false; mensagem: string };
+/** `fatores`: a lista lida agora, quando a escolha falta ou não vale mais (a tela atualiza as opções). */
+export type ResultadoDoFator = { sucesso: true } | { sucesso: false; mensagem: string; fatores?: FatorDoApp[] };
 export type FatorDoApp = { id: string; nome: string };
 
 /** Apps autenticadores (TOTP) verificados da conta, na ordem do Auth. */
@@ -581,7 +582,7 @@ export async function verificarSegundoFator(
   }
   // Mais de um app: vale o que a pessoa escolheu (o código é de um só).
   const fator = fatorId ? fatores.find((f) => f.id === fatorId) : fatores.length === 1 ? fatores[0] : undefined;
-  if (!fator) return { sucesso: false, mensagem: "Escolha o app autenticador que gerou o código." };
+  if (!fator) return { sucesso: false, mensagem: "Escolha o app autenticador que gerou o código.", fatores };
   const { error: erro } = await supabase.auth.mfa.challengeAndVerify({ factorId: fator.id, code: codigo });
   if (erro) {
     return {

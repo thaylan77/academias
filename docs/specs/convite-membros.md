@@ -561,7 +561,9 @@ Implementado na issue #102:
   digitada só na memória, pede "Código do app autenticador", verifica o
   fator na sessão da tela (`challengeAndVerify`; com o login trocado em
   outra aba, nada é verificado) e reenvia a mesma senha. Com mais de
-  um app autenticador verificado, a pessoa escolhe qual gerou o código. Vale para a senha
+  um app autenticador verificado, a pessoa escolhe qual gerou o código. Se a
+  lista não carregou (ou mudou), a verificação devolve a lista atual e a
+  tela passa a oferecer as opções, com a senha ainda guardada. Vale para a senha
   do convite e para a senha nova do vínculo suspenso.
 - **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
   quer você na equipe como <papel>"). Com `app_metadata.definir_senha`, a

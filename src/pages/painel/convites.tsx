@@ -568,6 +568,9 @@ export const ConvitesTela: React.FC<{
       const v = await verificarSegundoFator(codigo, estado.sessaoId, fatorId);
       if (!viva.current || loginTrocado.current) return;
       if (!v.sucesso) {
+        // A lista da tela estava desatualizada (falhou ao carregar, ou mudou):
+        // passa a oferecer as opções lidas agora, com a senha ainda guardada.
+        if (v.fatores) setFatores(v.fatores);
         setAviso({ linha: "fator", tipo: "erro", texto: v.mensagem });
         return;
       }

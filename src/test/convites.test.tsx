@@ -163,6 +163,35 @@ describe("Painel: /painel/convites", () => {
     expect(verificar).toHaveBeenCalledWith("123456", "s1", "f2");
   });
 
+  it("lista dos apps falhou ao abrir o código: a verificação traz as opções e o fluxo segue sem repetir a senha", async () => {
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, esperaProva: true, sessaoId: "s1" });
+    const definir = vi.spyOn(lib, "definirSenha")
+      .mockResolvedValueOnce({ sucesso: false, hint: "mfa_necessario", mensagem: "x" })
+      .mockResolvedValueOnce({ sucesso: true, sessaoRenovada: true });
+    vi.spyOn(lib, "listarFatoresDoApp").mockRejectedValue(new Error("rede"));
+    const verificar = vi.spyOn(lib, "verificarSegundoFator")
+      .mockResolvedValueOnce({
+        sucesso: false,
+        mensagem: "Escolha o app autenticador que gerou o código.",
+        fatores: [{ id: "f1", nome: "Celular antigo" }, { id: "f2", nome: "Celular novo" }],
+      })
+      .mockResolvedValueOnce({ sucesso: true });
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    fireEvent.change(await screen.findByLabelText("Código do app autenticador"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verificar e salvar a senha" }));
+    fireEvent.click(await screen.findByLabelText("Celular novo"));
+    fireEvent.click(screen.getByRole("button", { name: "Verificar e salvar a senha" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Senha salva."));
+    expect(verificar).toHaveBeenLastCalledWith("123456", "s1", "f2");
+    expect(definir).toHaveBeenLastCalledWith("senha-forte-1", "s1");
+  });
+
   it("senha nova num login com senha (não pelo link): explica como entrar pelo link", async () => {
     vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, esperaProva: true });

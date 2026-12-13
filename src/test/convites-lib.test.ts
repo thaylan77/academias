@@ -702,7 +702,11 @@ describe("convites: verificarSegundoFator (concluir-senha pede aal2)", () => {
       error: null,
     });
     falso.verificar.mockResolvedValue({ data: {}, error: null });
-    expect(await verificarSegundoFator("123456", "s1")).toMatchObject({ sucesso: false, mensagem: expect.stringMatching(/Escolha/) });
+    expect(await verificarSegundoFator("123456", "s1")).toMatchObject({
+      sucesso: false,
+      mensagem: expect.stringMatching(/Escolha/),
+      fatores: [{ id: "f1", nome: "Celular antigo" }, { id: "f2", nome: "App autenticador 2" }],
+    });
     expect(falso.verificar).not.toHaveBeenCalled();
     expect(await verificarSegundoFator("123456", "s1", "f2")).toEqual({ sucesso: true });
     expect(falso.verificar).toHaveBeenCalledWith({ factorId: "f2", code: "123456" });
