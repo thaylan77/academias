@@ -438,7 +438,9 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   andamento (aceite, recusa, senha, link) não muda a tela, não recarrega a
   lista nem avisa o painel. O painel também trata outra sessão do mesmo
   login como troca: recarrega pela sessão nova.
-  O link novo e a saída global da senha incerta (inclusive o Sair do aviso)
+  O link novo e a saída global da senha incerta (inclusive o Sair do
+  cabeçalho, no painel e em `/painel/convites`, onde a tela avisa o
+  cabeçalho da pendência e da sessão; sem saber a sessão, não há Sair)
   vão presos à sessão da tentativa, guardada junto com o aviso (na tela de
   convites e no painel; na recarga, a da mesma leitura que achou a
   pendência). Sem saber a sessão, nada sai: o aviso pede para recarregar.

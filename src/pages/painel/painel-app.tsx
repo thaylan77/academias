@@ -127,6 +127,9 @@ export const PainelApp: React.FC = () => {
   const [convitesPendentes, setConvitesPendentes] = useState(0);
   // Convite aceito: a tela espera a carga que abre a academia.
   const [abrindoAceita, setAbrindoAceita] = useState(false);
+  // Senha incerta na tela de convites (com a sessão da tentativa): o Sair do
+  // cabeçalho é a saída global presa a ela.
+  const [senhaIncertaNosConvites, setSenhaIncertaNosConvites] = useState<{ sessaoId: string | null } | null>(null);
   const emConvites = ehCaminhoDeConvites(caminho);
   // Última gravação da tela de convites (senha, aceite, nova renovação), com o
   // login que a fez: ao sair da rota, o painel espera por ela.
@@ -408,13 +411,23 @@ export const PainelApp: React.FC = () => {
   // A tela de convites tem a própria carga: não depende das academias do
   // painel (nem da falha ao carregá-las). A chave remonta a tela quando o
   // login muda (saída ou entrada em outra aba), sem sobrar convites de outro.
-  if (emConvites && estado.fase !== "falha_ao_sair") {
+  if (emConvites && estado.fase !== "falha_ao_sair" && estado.fase !== "login_trocado") {
     const logado = estado.fase === "pronto" || estado.fase === "sem_equipe" || estado.fase === "sessao_pendente";
     // Login que abriu a tela: o aceite de um login não abre nada para outro.
     const doLogin = usuarioAtual.current;
     const anterior = gravacao.current;
+    // Senha incerta: Sair revoga as sessões pela da tentativa; sem saber qual
+    // é, não há Sair (o aviso da tela pede para recarregar ou o link novo).
+    const sessaoIncerta = senhaIncertaNosConvites?.sessaoId;
+    const aoSairDaRota = !logado
+      ? undefined
+      : !senhaIncertaNosConvites
+        ? sair
+        : sessaoIncerta
+          ? () => void sairDeTodos(undefined, sessaoIncerta)
+          : undefined;
     return (
-      <Moldura aoSair={logado ? sair : undefined}>
+      <Moldura aoSair={aoSairDaRota}>
         {abrindoAceita ? (
           <p className="text-sm text-zinc-500" role="status">Abrindo a academia...</p>
         ) : (
@@ -429,6 +442,7 @@ export const PainelApp: React.FC = () => {
             // confirmada: a tela nova espera por ela, sem começar outra.
             gravacaoAnterior={anterior && anterior.login === doLogin ? anterior.fim : undefined}
             aoSairDeTodos={sairDeTodos}
+            aoSenhaIncerta={setSenhaIncertaNosConvites}
             aoAceitar={(academiaId) => {
               if (usuarioAtual.current !== doLogin || saindo.current) return;
               gravacao.current = null;

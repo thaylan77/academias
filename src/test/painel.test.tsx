@@ -1091,10 +1091,40 @@ describe("Painel da equipe: convites", () => {
     expect(window.location.pathname).toBe("/painel/alpha");
   });
 
+  it("senha incerta em /painel/convites: o Sair do cabeçalho é a saída global pela sessão da tentativa", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, sessaoId: "s1" });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue("sessao_trocada");
+    abrir("/painel/convites");
+    render(<PainelApp />);
+    await screen.findByText(/A conexão caiu ao salvar a senha/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sair" }));
+    await waitFor(() => expect(sair).toHaveBeenCalledWith("global", "s1"));
+    expect(sair).not.toHaveBeenCalledWith("local", undefined);
+    // Login trocado em outra aba antes do clique: nada revogado, a tela avisa.
+    expect(await screen.findByText(/O login mudou/)).toBeInTheDocument();
+  });
+
+  it("senha incerta em /painel/convites sem saber a sessão: o cabeçalho não oferece Sair", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: null });
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, sessaoId: "s1" });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    const sair = vi.spyOn(painel, "sairDoPainel");
+    abrir("/painel/convites");
+    render(<PainelApp />);
+    await screen.findByText(/A conexão caiu ao salvar a senha/);
+
+    expect(screen.queryByRole("button", { name: "Sair" })).not.toBeInTheDocument();
+    expect(sair).not.toHaveBeenCalled();
+  });
+
   it("recarregada em /painel/convites com a senha sem resposta: Voltar ao painel (com outra academia) não abre o painel", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
-    vi.spyOn(convites, "senhaSemResposta").mockResolvedValue("incerta");
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
     abrir("/painel/convites");

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   MeuConvite,
   RECUSAS_QUE_PEDEM_CONFERENCIA,
@@ -20,7 +20,7 @@ import {
   recusaComHint,
   senhaGravada,
   senhaResolvida,
-  senhaSemResposta,
+  pendenciaDaSenha,
   situacaoDaConta,
   validarSenha,
 } from "../../lib/convites";
@@ -152,6 +152,8 @@ export const ConvitesTela: React.FC<{
   aoGravar?: (fim: Promise<RenovacaoQueFalta>) => void;
   gravacaoAnterior?: Promise<RenovacaoQueFalta>;
   aoSairDeTodos?: (aviso: string, sessaoEsperada?: string) => void;
+  /** Senha incerta na tela (com a sessão da tentativa, null se desconhecida), ou null: o Sair do cabeçalho segue isso. */
+  aoSenhaIncerta?: (pendencia: { sessaoId: string | null } | null) => void;
 }> = (props) => {
   // A sessão com que a tela carregou deixou de ser a do navegador (saída, ou
   // outro login em qualquer aba). A trava é definitiva até recarregar a
@@ -223,11 +225,12 @@ export const ConvitesTela: React.FC<{
       const conferir = conta.sessao && !herdadaCorrendo.current;
       // Senha desta sessão sem resposta (antes de recarregar, ou em outra aba)
       // e aceite desta aba sem desfecho (a página recarregou com ele a caminho).
-      const senha = conferir ? await senhaSemResposta() : null;
+      const senha = conferir ? await pendenciaDaSenha() : null;
       const aceite = conferir ? await aceiteNaAba() : null;
       if (minha !== geracao.current) return;
       setEstado(novo);
-      if (senha === "incerta") setPendente({ tipo: "senha_incerta" });
+      // A sessão vem da mesma leitura que achou a pendência.
+      if (senha) setPendente({ tipo: "senha_incerta", ...(senha.sessaoId ? { sessaoId: senha.sessaoId } : {}) });
       else if (aceite) setPendente((p) => p ?? { tipo: "incerto", ...aceite });
     } catch {
       if (minha !== geracao.current) return;
@@ -263,7 +266,7 @@ export const ConvitesTela: React.FC<{
         if (falta?.academiaId && falta.incerto && falta.conviteId) {
           setPendente({ tipo: "incerto", academiaId: falta.academiaId, conviteId: falta.conviteId });
         } else if (falta?.academiaId) setPendente({ tipo: "aceite", academiaId: falta.academiaId });
-        else if (falta?.incerto) setPendente({ tipo: "senha_incerta" });
+        else if (falta?.incerto) setPendente({ tipo: "senha_incerta", ...(falta.sessaoId ? { sessaoId: falta.sessaoId } : {}) });
         else if (falta) setPendente({ tipo: "senha" });
         herdadaCorrendo.current = false;
         await carregar(true);
@@ -297,6 +300,17 @@ export const ConvitesTela: React.FC<{
   // Login trocado em outra aba: trava a tela até a pessoa seguir com o login
   // atual (nova carga, com a sessão nova).
   const sessaoDaTela = estado.fase === "pronto" ? estado.sessaoId : undefined;
+
+  // Senha incerta: o Sair do cabeçalho do painel vira a saída global presa à
+  // sessão da tentativa (sem ela, o painel não oferece Sair).
+  const { aoSenhaIncerta } = props;
+  const sessaoDaSenhaIncerta = pendente?.tipo === "senha_incerta" ? (pendente.sessaoId ?? null) : undefined;
+  // Antes da pintura: o aviso e o Sair do cabeçalho aparecem juntos.
+  useLayoutEffect(() => {
+    if (!aoSenhaIncerta) return;
+    aoSenhaIncerta(sessaoDaSenhaIncerta === undefined ? null : { sessaoId: sessaoDaSenhaIncerta });
+  }, [aoSenhaIncerta, sessaoDaSenhaIncerta]);
+  useLayoutEffect(() => () => aoSenhaIncerta?.(null), [aoSenhaIncerta]);
   useEffect(() => {
     if (!sessaoDaTela || loginTrocado.current) return;
     return observarTrocaDeSessao(sessaoDaTela, () => {
