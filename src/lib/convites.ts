@@ -269,9 +269,8 @@ export async function renovarSeFaltar(): Promise<boolean> {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
     try {
       const { data, error } = await supabase.rpc("sessao_precisa_renovar");
-      // Banco ainda sem a função (front publicado antes da migration): não há
-      // marco a renovar que o painel saiba; segue e o RLS decide o acesso.
-      if (error && funcaoAusente(error)) return true;
+      // Sem resposta (inclusive banco sem a função): não abre o painel sem
+      // saber. A ordem de publicação (AGENTS.md) põe a migration antes do front.
       if (error) continue;
       if (data !== true) return true;
       if (tentativa < 2) await supabase.auth.refreshSession();
@@ -760,10 +759,17 @@ export async function aceitarConvite(conviteId: string, academiaId: string): Pro
   } catch {
     return { ...falha(null), sessaoId };
   }
-  // O convite já foi consumido: uma falha na renovação não o desfaz. A marca
-  // de renovação (a mesma da senha) vai antes de tirar a do aceite: se a
-  // página recarregar antes de renovar, a carga do painel renova primeiro,
-  // sem depender do banco dizer o que falta.
+  return aceiteGravado(conviteId, academiaId, sessaoId);
+}
+
+/**
+ * Aceite gravado (resposta normal, ou confirmado por meu_convite_aceito depois
+ * de uma resposta perdida): a mesma transição. O convite já foi consumido e
+ * uma falha na renovação não o desfaz. A marca de renovação da sessão da
+ * tentativa (a mesma da senha) vai antes de tirar a do aceite: se a página
+ * recarregar antes de renovar, a carga do painel renova primeiro.
+ */
+export async function aceiteGravado(conviteId: string, academiaId: string, sessaoId?: string): Promise<Resultado> {
   if (sessaoId) marcarRenovacao(sessaoId);
   esquecerAceite(conviteId, sessaoId);
   return confirmarAceite(academiaId);

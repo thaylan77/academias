@@ -87,9 +87,10 @@ deno test --frozen --no-prompt tests/*_test.ts   # Auth simulado
   (`functions deploy`) antes de publicar o front que depende delas. Antes de
   liberar o front, confira que as RPCs novas respondem pelo PostgREST (uma
   chamada com a chave publishable que não devolva `PGRST202`) e abra o
-  painel com um login de vínculo anterior ao PR. O front tolera a falta das
-  leituras de apoio (`sessao_precisa_renovar`, `vinculo_espera_prova`),
-  mas não das gravações.
+  painel com um login de vínculo anterior ao PR. Sem
+  `sessao_precisa_renovar` no banco, o painel não abre (fica em "Atualizar"):
+  a ordem é obrigatória. Só a falta de `vinculo_espera_prova` é tolerada
+  (a tela de convites segue sem o atalho da senha nova).
 - Edge Functions: depois do merge que as mudar, na mesma pasta,
   `npx supabase@2.119.0 functions deploy convidar-membro concluir-senha`. A
   `convidar-membro` precisa do segredo `SITE_URL` (a URL pública do painel,

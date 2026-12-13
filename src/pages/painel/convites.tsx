@@ -5,6 +5,7 @@ import {
   Resultado,
   aceitarConvite,
   aceiteNaAba,
+  aceiteGravado,
   confirmarAceite,
   definirSenha,
   emailDaSessao,
@@ -113,9 +114,10 @@ export async function decidirRecusaDoAceite(
   if (res.sucesso || !res.hint || !RECUSAS_QUE_PEDEM_CONFERENCIA.includes(res.hint)) return res;
   const aceito = await meuConviteAceito(conviteId).catch(() => null);
   if (aceito === null) return null;
-  // Desfecho definitivo: a marca do aceite nesta aba sai.
+  // Aceito: a mesma transição da resposta normal (marca de renovação antes
+  // de tirar a da aba). Não aceito: desfecho definitivo, a marca da aba sai.
+  if (aceito) return aceiteGravado(conviteId, academiaId, res.sessaoId);
   esquecerAceite(conviteId, res.sessaoId);
-  if (aceito) return confirmarAceite(academiaId);
   return res;
 }
 

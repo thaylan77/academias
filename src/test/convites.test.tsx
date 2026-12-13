@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { ConvitesTela } from "../pages/painel/convites";
+import { ConvitesTela, decidirRecusaDoAceite } from "../pages/painel/convites";
 import * as lib from "../lib/convites";
 
 const CONVITE: lib.MeuConvite = {
@@ -469,7 +469,7 @@ describe("Painel: /painel/convites", () => {
       .mockResolvedValueOnce(perdida)
       .mockResolvedValueOnce({ sucesso: false, hint: "convite_invalido", mensagem: "Este convite não vale mais." });
     const aceito = vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(true);
-    const confirmar = vi.spyOn(lib, "confirmarAceite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    const confirmar = vi.spyOn(lib, "aceiteGravado").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
     const { aoAceitar } = montar();
 
     fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
@@ -485,7 +485,7 @@ describe("Painel: /painel/convites", () => {
     await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
     expect(aceitar).toHaveBeenCalledTimes(4);
     expect(aceito).toHaveBeenCalledWith("c1");
-    expect(confirmar).toHaveBeenCalledWith("acad-leao");
+    expect(confirmar.mock.calls[0].slice(0, 2)).toEqual(["c1", "acad-leao"]);
   });
 
   const salvar = async (senha = "senha-forte-1") => {
@@ -804,5 +804,19 @@ describe("Painel: /painel/convites", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
     await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
     expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao");
+  });
+});
+
+describe("convites: aceite confirmado depois de uma resposta perdida", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  it("passa pela mesma transição do aceite normal (marca de renovação da sessão da tentativa)", async () => {
+    vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(true);
+    const gravado = vi.spyOn(lib, "aceiteGravado").mockResolvedValue({ sucesso: true, sessaoRenovada: false });
+    const esquecer = vi.spyOn(lib, "esquecerAceite");
+    const res = await decidirRecusaDoAceite("c1", "a", { sucesso: false, hint: "ja_membro", mensagem: "x", sessaoId: "s1" });
+    expect(res).toEqual({ sucesso: true, sessaoRenovada: false });
+    expect(gravado).toHaveBeenCalledWith("c1", "a", "s1");
+    expect(esquecer).not.toHaveBeenCalled();
   });
 });
