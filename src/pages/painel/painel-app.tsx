@@ -673,6 +673,10 @@ export const PainelApp: React.FC = () => {
           <p className="mt-3 text-sm text-zinc-300">
             Quando uma academia convidar você, o convite chega por e-mail e aparece em Seus convites.
           </p>
+          <p className="mt-2 text-sm text-zinc-400">
+            Já era da equipe e trocou a senha pelo "esqueci a senha"? Crie uma senha nova em Seus convites, entrando
+            pelo link de acesso do e-mail.
+          </p>
           <a
             href={CAMINHO_CONVITES}
             onClick={(e) => {

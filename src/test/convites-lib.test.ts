@@ -67,6 +67,7 @@ import {
   renovarSessao,
   senhaGravada,
   senhaSemResposta,
+  situacaoDaConta,
 } from "../lib/convites";
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
@@ -649,5 +650,25 @@ describe("convites: observarTrocaDeSessao (login trocado em qualquer aba)", () =
     expect(aoTrocar).toHaveBeenCalledTimes(2);
     parar();
     expect(falso.pararAuth).toHaveBeenCalled();
+  });
+});
+
+describe("convites: situacaoDaConta (vínculo que espera a prova)", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    falso.semSessao.valor = false;
+    falso.token.valor = "";
+    falso.usuario.mockResolvedValue({ data: { user: { id: "u1", app_metadata: {} } }, error: null });
+  });
+
+  it("lê vinculo_espera_prova do banco", async () => {
+    falso.rpc.mockResolvedValue({ data: true, error: null });
+    expect(await situacaoDaConta()).toMatchObject({ sessao: true, definirSenha: false, esperaProva: true });
+    expect(falso.rpc).toHaveBeenCalledWith("vinculo_espera_prova");
+  });
+
+  it("falha da consulta é erro, não 'sem prova pendente'", async () => {
+    falso.rpc.mockResolvedValue({ data: null, error: { message: "rede" } });
+    await expect(situacaoDaConta()).rejects.toBeTruthy();
   });
 });

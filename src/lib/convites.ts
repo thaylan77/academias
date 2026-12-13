@@ -23,7 +23,12 @@ export interface MeuConvite {
 export type SituacaoDaConta =
   | { sessao: false }
   /** `sessaoId`: a sessão do token que abriu a tela (a senha só vai por ela). */
-  | { sessao: true; definirSenha: boolean; sessaoId?: string };
+  /**
+   * `esperaProva`: vínculo de equipe aceito por convite suspenso porque a
+   * senha foi trocada fora do fluxo (vinculo_espera_prova). A senha nova pela
+   * concluir-senha devolve o acesso, mesmo sem convite pendente.
+   */
+  | { sessao: true; definirSenha: boolean; esperaProva?: boolean; sessaoId?: string };
 
 /**
  * Há sessão neste navegador? E a conta está marcada para definir senha?
@@ -46,9 +51,12 @@ export async function situacaoDaConta(): Promise<SituacaoDaConta> {
   }
   if (!auth.user) return { sessao: false };
   const claims = claimsDoToken(data.session.access_token);
+  const { data: espera, error: erroEspera } = await supabase.rpc("vinculo_espera_prova");
+  if (erroEspera) throw erroEspera;
   return {
     sessao: true,
     definirSenha: auth.user.app_metadata?.definir_senha === true,
+    esperaProva: espera === true,
     ...(typeof claims?.session_id === "string" ? { sessaoId: claims.session_id } : {}),
   };
 }

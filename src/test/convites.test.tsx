@@ -81,6 +81,39 @@ describe("Painel: /painel/convites", () => {
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeEnabled();
   });
 
+  it("vínculo já aceito com a senha trocada fora do fluxo: senha nova sem convite e o acesso volta", async () => {
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, esperaProva: true });
+    const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    const { aoIrParaPainel } = montar();
+
+    expect(await screen.findByRole("heading", { name: "Crie uma senha nova" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Aceite o convite" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ir para o painel" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Senha salva. Seu acesso à equipe voltou."));
+    expect(definir).toHaveBeenCalledWith("senha-forte-1", undefined);
+    expect(screen.queryByRole("heading", { name: "Crie uma senha nova" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ir para o painel" }));
+    expect(aoIrParaPainel).toHaveBeenCalled();
+  });
+
+  it("senha nova num login com senha (não pelo link): explica como entrar pelo link", async () => {
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, esperaProva: true });
+    vi.spyOn(lib, "definirSenha").mockResolvedValue({ sucesso: false, hint: "convite_exige_link", mensagem: "x" });
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Receber um link de acesso"));
+  });
+
   it("recusa da senha pelo servidor aparece pelo hint", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(lib, "definirSenha").mockResolvedValue({

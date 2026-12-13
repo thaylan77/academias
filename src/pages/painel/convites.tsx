@@ -36,7 +36,9 @@ type Estado =
   | { fase: "sem_sessao" }
   // O login mudou (outra aba): nenhuma ação da sessão anterior segue.
   | { fase: "login_trocado" }
-  | { fase: "pronto"; definirSenha: boolean; convites: MeuConvite[]; sessaoId?: string };
+  // `recuperar`: a senha volta a valer para um vínculo já aceito (trocada
+  // fora do fluxo); sem convite, a tela é só a senha.
+  | { fase: "pronto"; definirSenha: boolean; recuperar?: boolean; convites: MeuConvite[]; sessaoId?: string };
 
 // Aviso preso a um convite, ao formulário da senha ou ao topo da tela
 // ("geral": também os de convites que saíram da lista).
@@ -226,7 +228,8 @@ export const ConvitesTela: React.FC<{
       const novo: Estado = conta.sessao
         ? {
             fase: "pronto",
-            definirSenha: conta.definirSenha,
+            definirSenha: conta.definirSenha || conta.esperaProva === true,
+            ...(conta.esperaProva && !conta.definirSenha ? { recuperar: true } : {}),
             convites: await listarMeusConvites(),
             ...(conta.sessaoId ? { sessaoId: conta.sessaoId } : {}),
           }
@@ -419,7 +422,7 @@ export const ConvitesTela: React.FC<{
     );
   }
 
-  const { definirSenha: falta, convites } = estado;
+  const { definirSenha: falta, recuperar, convites } = estado;
 
   const avisoDa = (linha: string) =>
     aviso && aviso.linha === linha ? (
@@ -522,7 +525,11 @@ export const ConvitesTela: React.FC<{
       setAviso({
         linha: "geral",
         tipo: "ok",
-        texto: convites.length ? "Senha salva. Agora é só aceitar o convite." : "Senha salva.",
+        texto: convites.length
+          ? "Senha salva. Agora é só aceitar o convite."
+          : recuperar
+            ? "Senha salva. Seu acesso à equipe voltou."
+            : "Senha salva.",
       });
       return;
     }
@@ -534,7 +541,12 @@ export const ConvitesTela: React.FC<{
       setAviso({ linha: "geral", tipo: "erro", texto: res.mensagem });
       return;
     }
-    setAviso({ linha: "senha", tipo: "erro", texto: res.mensagem });
+    // Login com senha (não pelo link): a concluir-senha recusa. Diz como chegar pelo link.
+    const texto =
+      res.hint === "convite_exige_link"
+        ? "Para criar a senha, entre pelo link de acesso do e-mail: saia e use \"Receber um link de acesso\" na tela de login."
+        : res.mensagem;
+    setAviso({ linha: "senha", tipo: "erro", texto });
   };
 
   const salvarSenha = (senha: string) =>
@@ -773,7 +785,21 @@ export const ConvitesTela: React.FC<{
       <h1 className="mb-8 text-sm font-semibold text-zinc-400">Seus convites</h1>
       {bloqueioPendente}
       {avisoDa("geral")}
-      {falta || pendente?.tipo === "senha_incerta" ? (
+      {(falta || pendente?.tipo === "senha_incerta") && recuperar && convites.length === 0 ? (
+        // Vínculo já aceito, sem convite: só a senha nova.
+        <section className="mt-4">
+          <h2 className="mb-2 text-lg font-bold text-white">Crie uma senha nova</h2>
+          <p className="mb-4 text-sm text-zinc-400">
+            Sua senha foi trocada fora do painel, e o acesso à equipe fica parado até você criar uma senha nova por aqui.
+          </p>
+          {pendente?.tipo === "senha_incerta" ? (
+            <p className="text-sm text-zinc-400">A senha é criada pelo link novo do e-mail.</p>
+          ) : (
+            <FormSenha ocupado={ocupado} erroDoServidor={aviso?.linha === "senha" ? aviso.texto : null}
+              aoEditar={() => { if (aviso?.linha === "senha") setAviso(null); }} aoSalvar={salvarSenha} />
+          )}
+        </section>
+      ) : falta || pendente?.tipo === "senha_incerta" ? (
         <ol className="mt-4 space-y-10">
           <Etapa numero={1} titulo="Crie sua senha">
             {/* Senha incerta: outra senha nesta sessão poderia ser sobrescrita

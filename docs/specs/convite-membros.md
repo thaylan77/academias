@@ -549,6 +549,13 @@ Implementado na issue #102:
   como falha passageira. Reenviar e "Convidar de novo"
   chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
   pendente).
+- **Senha trocada fora do fluxo** ("esqueci a senha" do Auth): o vínculo
+  aceito por convite fica suspenso até uma prova nova. `/painel/convites`
+  consulta `vinculo_espera_prova()` e, mesmo sem convite pendente, mostra
+  "Crie uma senha nova" (pela `concluir-senha`, numa sessão aberta pelo
+  link de acesso do e-mail; login com senha recebe a orientação de entrar
+  pelo link). Depois da senha, a sessão é renovada como no convite e o
+  painel volta a abrir a academia. O painel sem equipe aponta esse caminho.
 - **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
   quer você na equipe como <papel>"). Com `app_metadata.definir_senha`, a
   senha vem como etapa 1 (pela `concluir-senha`) e o aceite fica desligado

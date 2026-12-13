@@ -230,6 +230,7 @@ Plano, status e slug da academia só mudam via `service_role` (billing do SaaS).
 | `convites_pendentes_da_academia(academia_id)` | dono, admin | convites com status pendente (os vencidos também) e `de_quem_pode`, calculado no servidor (`convite_de_quem_pode` não é executável por `authenticated`) |
 | `meu_convite_aceito(convite_id)` | logado | o convite (pelo id) foi aceito por este login; a tela consulta depois de repetir um aceite com a resposta perdida (a repetição espera a tentativa em andamento) |
 | `minha_prova_de_senha()`               | logado       | a prova de senha da sessão do token vale (desta sessão, senha atual comprovada, sem `definir_senha`), a operação que a gravou e a sessão do token lido; a tela consulta depois de uma resposta perdida da `concluir-senha` |
+| `vinculo_espera_prova()`               | logado       | algum vínculo de equipe ativo, aceito por convite, só não vale porque a senha atual não é a comprovada (trocada fora da `concluir-senha`); `/painel/convites` oferece a senha nova mesmo sem convite |
 | `sessao_precisa_renovar()`             | logado       | algum vínculo de equipe ativo só não vale para o token por ser de antes do marco (renovar o faz valer); o painel consulta antes de listar as academias |
 | `registrar_graduacao(academia_id, dados)` | dono, admin, professor | graduação com data no dia da academia (nunca no futuro) e grau dentro da faixa |
 | `vw_graduacao_atual`                   | equipe/aluno | faixa e grau atuais por modalidade                         |
