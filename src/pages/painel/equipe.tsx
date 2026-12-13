@@ -43,6 +43,24 @@ const MSG_CONVITE_CRIADO = "Convite criado. Se o e-mail não chegar em alguns mi
 // `permissao`: papel e assinatura relidos a cada carga (o contexto do painel
 // pode estar desatualizado: trial vencido, papel trocado em outra sessão).
 // null: não deu para reler, ou o vínculo não vale mais; o quadro fica só leitura.
+// Prazo de cada leitura da carga: sem resposta, conta como falha passageira.
+const PRAZO_DA_LEITURA_MS = 15_000;
+function comPrazo<T>(p: Promise<T>): Promise<T> {
+  return new Promise<T>((ok, falhou) => {
+    const t = setTimeout(() => falhou(new Error("prazo")), PRAZO_DA_LEITURA_MS);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        ok(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        falhou(e);
+      }
+    );
+  });
+}
+
 // Papéis que leem a equipe (equipe_da_academia: dono e admin).
 const PAPEIS_QUE_LEEM = ["dono", "admin"];
 
@@ -89,15 +107,43 @@ export const EquipeSecao: React.FC = () => {
   const carregar = useCallback(
     async (manterSeFalhar = false) => {
       const minha = ++geracao.current;
+      // Perda de acesso confirmada por qualquer leitura vale na hora em que
+      // chega: limpa o quadro, encerra a carga e descarta o resto.
+      let negar!: () => void;
+      const negacao = new Promise<"negada">((ok) => {
+        negar = () => {
+          if (minha !== geracao.current) return;
+          geracao.current++;
+          setAberta(null);
+          setDados("sem_acesso");
+          ok("negada");
+        };
+      });
+      const vigiar = <T,>(p: Promise<T>, semAcesso?: (v: T) => boolean) =>
+        comPrazo(p).then(
+          (v) => {
+            if (semAcesso?.(v)) negar();
+            return v;
+          },
+          (erro) => {
+            if ((erro as { hint?: unknown } | null)?.hint === "sem_permissao") negar();
+            throw erro;
+          }
+        );
+      const leituras = Promise.allSettled([
+        vigiar(listarEquipe(academia.academia_id)),
+        vigiar(listarConvitesPendentes(academia.academia_id)),
+        vigiar(usuarioDaSessao()),
+        vigiar(listarMinhasAcademias(), (minhas) => {
+          const v = minhas.find((a) => a.academia_id === academia.academia_id);
+          return !v || !PAPEIS_QUE_LEEM.includes(v.papel);
+        }),
+      ] as const);
+      const fim = await Promise.race([leituras, negacao]);
+      if (fim === "negada" || minha !== geracao.current) return;
       // Cada leitura à parte: uma falha de rede não esconde a negativa de
       // outra (sem_permissao, ou o vínculo relido sem acesso à equipe).
-      const [rMembros, rConvites, rEu, rMinhas] = await Promise.allSettled([
-        listarEquipe(academia.academia_id),
-        listarConvitesPendentes(academia.academia_id),
-        usuarioDaSessao(),
-        listarMinhasAcademias(),
-      ]);
-      if (minha !== geracao.current) return;
+      const [rMembros, rConvites, rEu, rMinhas] = fim;
       const resultados = [rMembros, rConvites, rEu, rMinhas];
       const negada = resultados.some(
         (r) => r.status === "rejected" && (r.reason as { hint?: unknown } | null)?.hint === "sem_permissao"

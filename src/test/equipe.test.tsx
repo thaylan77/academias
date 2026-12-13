@@ -260,6 +260,19 @@ describe("Painel: equipe", () => {
     expect(screen.queryByText("carla@x.test")).not.toBeInTheDocument();
   });
 
+  it("negativa que chega com outra leitura ainda pendente: tira os dados na hora", async () => {
+    vi.spyOn(lib, "convidar").mockResolvedValue({ sucesso: true });
+    montar("admin", "u-admin");
+    const prof = await grupo("Professores");
+
+    // Convites nunca respondem; a equipe nega na hora.
+    vi.spyOn(lib, "listarConvitesPendentes").mockImplementation(() => new Promise(() => {}));
+    vi.spyOn(lib, "listarEquipe").mockRejectedValue({ hint: "sem_permissao" });
+    fireEvent.click(within(prof).getByRole("button", { name: /^Reenviar o convite de ana/ }));
+    expect(await screen.findByText(/Você não tem mais acesso à equipe/)).toBeInTheDocument();
+    expect(screen.queryByText("carla@x.test")).not.toBeInTheDocument();
+  });
+
   it("vínculo relido como recepção com outra leitura falhando: nada da equipe na tela", async () => {
     vi.spyOn(lib, "convidar").mockResolvedValue({ sucesso: true });
     montar("admin", "u-admin");
