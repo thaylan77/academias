@@ -418,10 +418,17 @@ export const PainelApp: React.FC = () => {
     const anterior = gravacao.current;
     // Senha incerta: Sair revoga as sessões pela da tentativa; sem saber qual
     // é, não há Sair (o aviso da tela pede para recarregar ou o link novo).
-    const sessaoIncerta = senhaIncertaNosConvites?.sessaoId;
+    // Vale a pendência que a tela achou ou a que a carga do painel já achou
+    // (a tela pode ainda estar carregando, ou ter falhado antes de conferir).
+    const doPainel =
+      estado.fase === "sessao_pendente" && estado.incerto && !estado.academiaId
+        ? { sessaoId: estado.sessaoId ?? null }
+        : null;
+    const incerta = senhaIncertaNosConvites ?? doPainel;
+    const sessaoIncerta = incerta?.sessaoId;
     const aoSairDaRota = !logado
       ? undefined
-      : !senhaIncertaNosConvites
+      : !incerta
         ? sair
         : sessaoIncerta
           ? () => void sairDeTodos(undefined, sessaoIncerta)

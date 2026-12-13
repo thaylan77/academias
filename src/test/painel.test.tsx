@@ -1108,6 +1108,20 @@ describe("Painel da equipe: convites", () => {
     expect(await screen.findByText(/O login mudou/)).toBeInTheDocument();
   });
 
+  it("senha incerta achada pelo painel com a lista dos convites ainda carregando: o Sair nunca é local", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, sessaoId: "s1" });
+    vi.spyOn(convites, "listarMeusConvites").mockImplementation(() => new Promise(() => {}));
+    const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sair" }));
+    await waitFor(() => expect(sair).toHaveBeenCalled());
+    expect(sair.mock.calls).toEqual([["global", "s1"]]);
+  });
+
   it("senha incerta em /painel/convites sem saber a sessão: o cabeçalho não oferece Sair", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: null });
