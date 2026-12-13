@@ -21,7 +21,8 @@ import {
 import {
   aceiteNaAba,
   avisoDoLinkNovo,
-  enviarLinkNovo,
+  emailDaSessao,
+  enviarLinkPara,
   listarMeusConvites,
   renovarSeFaltar,
   renovarSessao,
@@ -79,13 +80,15 @@ function ehCliqueSimples(e: React.MouseEvent): boolean {
 
 type Estado =
   | { fase: "carregando" }
-  | { fase: "login"; aviso?: string }
+  // `linkPara` e `erroDoLink`: a saída global da senha incerta deu certo,
+  // mas o link novo não foi; a tela de login oferece reenviar.
+  | { fase: "login"; aviso?: string; linkPara?: string; erroDoLink?: string }
   // Há sessão guardada, mas não deu para confirmá-la ou carregar as academias
   // (rede, Auth fora do ar): nada de dados, nem de formulário fingindo que saiu.
   | { fase: "falha_ao_carregar" }
-  // `global` e `aviso`: a saída que falhou era a da senha incerta (o link novo
-  // já foi enviado); a nova tentativa repete a mesma saída, sem outro e-mail.
-  | { fase: "falha_ao_sair"; global?: true; aviso?: string; sessaoEsperada?: string }
+  // `global` e `linkPara`: a saída que falhou era a da senha incerta; a nova
+  // tentativa repete a mesma saída e só então manda o link.
+  | { fase: "falha_ao_sair"; global?: true; linkPara?: string; sessaoEsperada?: string }
   // Saída global da sessão da senha incerta com o login já trocado em outra
   // aba: nada foi revogado.
   | { fase: "login_trocado" }
@@ -322,7 +325,9 @@ export const PainelApp: React.FC = () => {
 
   // `global`: encerra no servidor todas as sessões do login (senha incerta).
   // `aviso`: mostrado na tela de login (o link novo da senha incerta).
-  const encerrar = async (escopo: "local" | "global", aviso?: string, sessaoEsperada?: string) => {
+  // `linkPara`: depois da saída global da senha incerta, manda o link novo
+  // para esse e-mail (só depois: a gravação atrasada já terminou ou é recusada).
+  const encerrar = async (escopo: "local" | "global", aviso?: string, sessaoEsperada?: string, linkPara?: string) => {
     saindo.current = true;
     geracao.current++;
     gravacao.current = null;
@@ -346,6 +351,11 @@ export const PainelApp: React.FC = () => {
       setEstado({ fase: "login_trocado" });
       return;
     }
+    let link: Awaited<ReturnType<typeof enviarLinkPara>> | null = null;
+    if (saiu && linkPara) {
+      link = await enviarLinkPara(linkPara);
+      if (trocas !== trocasDeSessao.current) return;
+    }
     guardarAcademia(null);
     // Saindo de /painel/convites, a troca de rota não relê: falha_ao_sair
     // não pode virar uma carga que reabriria o painel com a sessão que ficou.
@@ -355,18 +365,33 @@ export const PainelApp: React.FC = () => {
     // academia e pede nova tentativa (computador compartilhado da recepção).
     saidaFalhou.current = !saiu;
     setEstado(
-      saiu
-        ? { fase: "login", ...(aviso ? { aviso } : {}) }
-        : {
+      !saiu
+        ? {
             fase: "falha_ao_sair",
             ...(escopo === "global" ? { global: true as const } : {}),
-            ...(aviso ? { aviso } : {}),
+            ...(linkPara ? { linkPara } : {}),
             ...(sessaoEsperada ? { sessaoEsperada } : {}),
           }
+        : link && !link.sucesso
+          ? { fase: "login", linkPara: linkPara!, erroDoLink: link.mensagem }
+          : { fase: "login", ...(link?.sucesso ? { aviso: avisoDoLinkNovo(link.email) } : aviso ? { aviso } : {}) }
     );
   };
   const sair = () => encerrar("local");
   const sairDeTodos = (aviso?: string, sessaoEsperada?: string) => encerrar("global", aviso, sessaoEsperada);
+  // Senha incerta: sai de todos os aparelhos pela sessão da tentativa e só
+  // então manda o link novo para o e-mail dela.
+  const recuperarSenha = (email: string, sessaoEsperada?: string) =>
+    encerrar("global", undefined, sessaoEsperada, email);
+  // Tela de login: reenviar o link que falhou depois da saída.
+  const reenviarLink = async (email: string) => {
+    const link = await enviarLinkPara(email);
+    setEstado(
+      link.sucesso
+        ? { fase: "login", aviso: avisoDoLinkNovo(link.email) }
+        : { fase: "login", linkPara: email, erroDoLink: link.mensagem }
+    );
+  };
 
   // Login pelo formulário. O resultado só vale se nada mudou enquanto ele
   // corria: nenhuma carga mais nova (saída, troca de usuário, outra tentativa)
@@ -448,7 +473,7 @@ export const PainelApp: React.FC = () => {
             // Saiu e voltou com uma gravação deste login ainda sem a sessão
             // confirmada: a tela nova espera por ela, sem começar outra.
             gravacaoAnterior={anterior && anterior.login === doLogin ? anterior.fim : undefined}
-            aoSairDeTodos={sairDeTodos}
+            aoRecuperarSenha={recuperarSenha}
             aoModoDeSair={setModoDaTela}
             aoAceitar={(academiaId) => {
               if (usuarioAtual.current !== doLogin || saindo.current) return;
@@ -472,8 +497,8 @@ export const PainelApp: React.FC = () => {
     // ao banco. Conferir de novo (só a prova no banco libera), ou a saída
     // global (que derruba a sessão dela) com o link de novo.
     const senhaIncerta = incerto && !academiaId;
-    // O link do convite já foi usado: manda um novo e só então sai de todos
-    // os aparelhos. Sem o link, fica aqui com o erro.
+    // O link do convite já foi usado: sai de todos os aparelhos pela sessão
+    // da tentativa e só então manda um novo (a tela de login reenvia se falhar).
     // Tudo pela sessão da tentativa (guardada na pendência): o link vai para
     // o e-mail dela e a saída global revoga só ela (e as do mesmo login).
     const pedirLinkNovo = async () => {
@@ -481,14 +506,14 @@ export const PainelApp: React.FC = () => {
       const daSessao = sessaoId ? { sessaoId } : {};
       setEstado({ fase: "sessao_pendente", incerto: true, enviandoLink: true, ...daSessao });
       const res = sessaoId
-        ? await enviarLinkNovo(sessaoId)
+        ? await emailDaSessao(sessaoId)
         : { sucesso: false as const, mensagem: "Não foi possível enviar o link. Recarregue a página e tente de novo." };
       if (minha !== geracao.current) return;
       if (!res.sucesso) {
         setEstado({ fase: "sessao_pendente", incerto: true, erroDoLink: res.mensagem, ...daSessao });
         return;
       }
-      await sairDeTodos(avisoDoLinkNovo(res.email), sessaoId);
+      await recuperarSenha(res.email, sessaoId);
     };
     // Sair com a senha incerta também é a saída global, presa à sessão da
     // tentativa. Sem saber qual é, nada sai: recarregar relê a pendência.
@@ -614,9 +639,10 @@ export const PainelApp: React.FC = () => {
   }
 
   if (estado.fase === "falha_ao_sair") {
-    const { global, aviso, sessaoEsperada } = estado;
-    // A nova tentativa da saída global continua presa à mesma sessão.
-    const sairDeNovo = () => (global ? sairDeTodos(aviso, sessaoEsperada) : sair());
+    const { global, linkPara, sessaoEsperada } = estado;
+    // A nova tentativa da saída global continua presa à mesma sessão, e o
+    // link (se era o caso) só vai depois dela.
+    const sairDeNovo = () => (global ? encerrar("global", undefined, sessaoEsperada, linkPara) : sair());
     return (
       <Moldura aoSair={sairDeNovo}>
         <Alert variant="destructive" role="alert" className="max-w-lg mx-auto">
@@ -658,7 +684,11 @@ export const PainelApp: React.FC = () => {
 
   if (estado.fase === "login") {
     return (
-      <LoginPainel entrar={entrar} aviso={estado.aviso} />
+      <LoginPainel
+        entrar={entrar}
+        aviso={estado.aviso}
+        {...(estado.linkPara ? { linkQueFalhou: { email: estado.linkPara, erro: estado.erroDoLink ?? "" }, reenviarLink } : {})}
+      />
     );
   }
 
@@ -871,7 +901,11 @@ const LoginPainel: React.FC<{
   // `null`: tentativa descartada porque a sessão mudou no meio.
   entrar: (email: string, senha: string) => Promise<ResultadoEntrada | null>;
   aviso?: string;
-}> = ({ entrar, aviso }) => {
+  // Saiu de todos os aparelhos, mas o link novo não foi: reenviar.
+  linkQueFalhou?: { email: string; erro: string };
+  reenviarLink?: (email: string) => Promise<void>;
+}> = ({ entrar, aviso, linkQueFalhou, reenviarLink }) => {
+  const [reenviando, setReenviando] = useState(false);
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState<string | null>(null);
@@ -895,6 +929,27 @@ const LoginPainel: React.FC<{
         </CardHeader>
         <CardContent>
           {aviso && <p role="status" className="mb-4 text-sm text-emerald-400">{aviso}</p>}
+          {linkQueFalhou && reenviarLink && (
+            <div role="alert" className="mb-4 border-l-2 border-red-500 pl-3">
+              <p className="text-sm text-zinc-200">
+                A sessão foi encerrada em todos os aparelhos, mas o link novo para {linkQueFalhou.email} não foi enviado.
+              </p>
+              {linkQueFalhou.erro && <p className="mt-1 text-sm text-red-400">{linkQueFalhou.erro}</p>}
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                disabled={reenviando}
+                onClick={async () => {
+                  setReenviando(true);
+                  await reenviarLink(linkQueFalhou.email);
+                  setReenviando(false);
+                }}
+              >
+                {reenviando ? "Enviando..." : "Reenviar o link"}
+              </Button>
+            </div>
+          )}
           <form onSubmit={enviar} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="painel-email">E-mail</Label>

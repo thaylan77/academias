@@ -1002,7 +1002,7 @@ async function abrirLink(link: string) {
 }
 
 Deno.test({
-  name: "senha com a resposta perdida: link novo, saída global, tentativa atrasada recusada e senha pelo link novo",
+  name: "senha com a resposta perdida: saída global, tentativa atrasada recusada, link novo e senha por ele",
   ignore: !ativo,
   async fn() {
     const { token, academiaId } = await prepararDono("perdida");
@@ -1033,14 +1033,10 @@ Deno.test({
         body: JSON.stringify({ senha }),
       });
 
-    // A tela, com a resposta da senha perdida e sem a prova: pede o link novo
-    // (sem criar conta) e só então sai de todos os aparelhos.
-    await new Promise((ok) => setTimeout(ok, 1100)); // intervalo mínimo entre e-mails
-    const otp = await clienteA.auth.signInWithOtp({
-      email: convidado,
-      options: { shouldCreateUser: false, emailRedirectTo: "http://127.0.0.1:3000/painel/convites" },
-    });
-    assertEquals(otp.error, null, JSON.stringify(otp.error));
+    // A tela, com a resposta da senha perdida e sem a prova: sai de todos os
+    // aparelhos pela sessão da tentativa e só então pede o link novo. Assim a
+    // gravação atrasada, que apaga os tokens de uso único da conta, não pode
+    // apagar o do link novo: ela já terminou ou é recusada.
     const saida = await clienteA.auth.signOut({ scope: "global" });
     assertEquals(saida.error, null, JSON.stringify(saida.error));
 
@@ -1054,6 +1050,15 @@ Deno.test({
     );
     const comAtrasada = await novoAnon().auth.signInWithPassword({ email: convidado, password: "senha-atrasada-1" });
     assert(comAtrasada.error, "a senha da tentativa atrasada não vale");
+
+    // O link novo sai depois da saída, sem sessão no navegador (o e-mail foi
+    // lido antes), e não cria conta.
+    await new Promise((ok) => setTimeout(ok, 1100)); // intervalo mínimo entre e-mails
+    const otp = await novoAnon().auth.signInWithOtp({
+      email: convidado,
+      options: { shouldCreateUser: false, emailRedirectTo: "http://127.0.0.1:3000/painel/convites" },
+    });
+    assertEquals(otp.error, null, JSON.stringify(otp.error));
 
     // O link novo chega, leva a /painel/convites e abre a sessão B.
     const links = await linksPara(convidado, 2);

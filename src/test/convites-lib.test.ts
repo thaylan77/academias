@@ -57,6 +57,7 @@ import {
   aceiteNaAba,
   definirSenha,
   enviarLinkNovo,
+  enviarLinkPara,
   esquecerAceite,
   meuConviteAceito,
   MSG_LOGIN_TROCADO,
@@ -238,6 +239,13 @@ describe("convites: enviarLinkNovo (o link do convite é de uso único)", () => 
     falso.token.valor = tokenCom({ session_id: "s1" });
     falso.otp.mockResolvedValue({ error: null });
     expect(await enviarLinkNovo("s1")).toEqual({ sucesso: true, email: "ana@a.test" });
+  });
+
+  it("enviarLinkPara manda o link sem precisar da sessão (a saída global vem antes)", async () => {
+    falso.email.valor = undefined;
+    falso.otp.mockResolvedValue({ error: null });
+    expect(await enviarLinkPara("ana@a.test")).toEqual({ sucesso: true, email: "ana@a.test" });
+    expect(falso.otp).toHaveBeenCalledWith(expect.objectContaining({ email: "ana@a.test" }));
   });
 
   it("falha de rede ou sessão sem e-mail: não envia", async () => {

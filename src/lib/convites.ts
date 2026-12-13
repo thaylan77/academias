@@ -532,19 +532,43 @@ export const avisoDoLinkNovo = (email: string) =>
  * Link novo para /painel/convites, para quem precisa sair da sessão da senha
  * incerta: o link do convite é de uso único. Não cria conta.
  */
-export async function enviarLinkNovo(
-  sessaoEsperada?: string,
-): Promise<{ sucesso: true; email: string } | { sucesso: false; mensagem: string }> {
-  const MSG = "Não foi possível enviar o link. Verifique a conexão e tente de novo.";
-  if (!supabase) return { sucesso: false, mensagem: MSG };
+type ResultadoDoLink = { sucesso: true; email: string } | { sucesso: false; mensagem: string };
+const MSG_LINK = "Não foi possível enviar o link. Verifique a conexão e tente de novo.";
+
+export async function enviarLinkNovo(sessaoEsperada?: string): Promise<ResultadoDoLink> {
+  const da = await emailDaSessao(sessaoEsperada);
+  return da.sucesso ? enviarLinkPara(da.email) : da;
+}
+
+/**
+ * O e-mail da sessão da tentativa (lido antes da saída global, para o link
+ * ir depois dela). Login trocado em outra aba: MSG_LOGIN_TROCADO.
+ */
+export async function emailDaSessao(sessaoEsperada?: string): Promise<ResultadoDoLink> {
+  if (!supabase) return { sucesso: false, mensagem: MSG_LINK };
   try {
     const { data } = await supabase.auth.getSession();
     const email = data.session?.user.email;
-    if (!email) return { sucesso: false, mensagem: MSG };
+    if (!email) return { sucesso: false, mensagem: MSG_LINK };
     // O link vai para o e-mail da sessão da tentativa, não de outro login.
     if (sessaoEsperada && claimsDoToken(data.session!.access_token)?.session_id !== sessaoEsperada) {
       return { sucesso: false, mensagem: MSG_LOGIN_TROCADO };
     }
+    return { sucesso: true, email };
+  } catch {
+    return { sucesso: false, mensagem: MSG_LINK };
+  }
+}
+
+/**
+ * Manda o link para o e-mail, sem precisar de sessão. Na senha incerta, vai
+ * só depois da saída global: com a sessão da tentativa revogada, a gravação
+ * atrasada já terminou ou é recusada, e não apaga o token deste link.
+ */
+export async function enviarLinkPara(email: string): Promise<ResultadoDoLink> {
+  const MSG = MSG_LINK;
+  if (!supabase) return { sucesso: false, mensagem: MSG };
+  try {
     const { error } = await supabase.auth.signInWithOtp({
       email,
       options: { shouldCreateUser: false, emailRedirectTo: `${window.location.origin}/painel/convites` },

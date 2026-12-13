@@ -370,9 +370,9 @@ describe("Painel: /painel/convites", () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
     vi.spyOn(lib, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
     let enviado!: (r: { sucesso: true; email: string }) => void;
-    const link = vi.spyOn(lib, "enviarLinkNovo").mockImplementation(() => new Promise((r) => (enviado = r)));
-    const aoSairDeTodos = vi.fn();
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
+    const link = vi.spyOn(lib, "emailDaSessao").mockImplementation(() => new Promise((r) => (enviado = r)));
+    const aoRecuperarSenha = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={aoRecuperarSenha} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
     await waitFor(() => expect(link).toHaveBeenCalledWith("s1"));
@@ -380,7 +380,7 @@ describe("Painel: /painel/convites", () => {
     act(() => trocar());
     expect(await screen.findByText(/O login mudou em outra aba/)).toBeInTheDocument();
     await act(async () => enviado({ sucesso: true, email: "ana@a.test" }));
-    expect(aoSairDeTodos).not.toHaveBeenCalled();
+    expect(aoRecuperarSenha).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Continuar com o login atual" })).toBeInTheDocument();
   });
 
@@ -413,12 +413,12 @@ describe("Painel: /painel/convites", () => {
   it("link novo com a mesma sessão: a saída global vai presa a ela", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
     vi.spyOn(lib, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
-    vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue(LINK_NOVO);
-    const aoSairDeTodos = vi.fn();
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
+    vi.spyOn(lib, "emailDaSessao").mockResolvedValue(LINK_NOVO);
+    const aoRecuperarSenha = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={aoRecuperarSenha} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
-    await waitFor(() => expect(aoSairDeTodos).toHaveBeenCalledWith(expect.stringContaining("ana@a.test"), "s1"));
+    await waitFor(() => expect(aoRecuperarSenha).toHaveBeenCalledWith("ana@a.test", "s1"));
   });
 
   it("a senha vai só pela sessão que abriu a tela", async () => {
@@ -469,7 +469,7 @@ describe("Painel: /painel/convites", () => {
     vi.spyOn(lib, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
     const resolvida = vi.spyOn(lib, "senhaResolvida").mockResolvedValue(true);
     vi.spyOn(lib, "renovarSessao").mockResolvedValue(true);
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={vi.fn()} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Conferir de novo" }));
     expect(await screen.findByText(/Senha salva/)).toBeInTheDocument();
@@ -511,9 +511,9 @@ describe("Painel: /painel/convites", () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     const definir = vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
     vi.spyOn(lib, "senhaGravada").mockResolvedValue(null);
-    const link = vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue(LINK_NOVO);
-    const aoSairDeTodos = vi.fn();
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
+    const link = vi.spyOn(lib, "emailDaSessao").mockResolvedValue(LINK_NOVO);
+    const aoRecuperarSenha = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={aoRecuperarSenha} />);
 
     await salvar();
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
@@ -525,23 +525,23 @@ describe("Painel: /painel/convites", () => {
     expect(definir).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Receber um link novo" }));
-    await waitFor(() => expect(aoSairDeTodos).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(aoRecuperarSenha).toHaveBeenCalledTimes(1));
     expect(link).toHaveBeenCalledTimes(1);
-    expect(aoSairDeTodos).toHaveBeenCalledWith(expect.stringContaining("ana@a.test"), undefined);
+    expect(aoRecuperarSenha).toHaveBeenCalledWith("ana@a.test", undefined);
   });
 
   it("link novo que não sai: mostra o erro e não sai (a sessão segue travada)", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
     vi.spyOn(lib, "senhaGravada").mockResolvedValue(null);
-    vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "Muitos pedidos seguidos. Espere um minuto e peça o link de novo." });
-    const aoSairDeTodos = vi.fn();
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos} />);
+    vi.spyOn(lib, "emailDaSessao").mockResolvedValue({ sucesso: false, mensagem: "Muitos pedidos seguidos. Espere um minuto e peça o link de novo." });
+    const aoRecuperarSenha = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={aoRecuperarSenha} />);
 
     await salvar();
     fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
     expect(await screen.findByText(/Muitos pedidos seguidos/)).toBeInTheDocument();
-    expect(aoSairDeTodos).not.toHaveBeenCalled();
+    expect(aoRecuperarSenha).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
   });
 
@@ -549,7 +549,7 @@ describe("Painel: /painel/convites", () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(lib, "definirSenha").mockResolvedValue(perdida);
     vi.spyOn(lib, "senhaGravada").mockRejectedValue(new Error("rede"));
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={vi.fn()} />);
 
     await salvar();
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
@@ -573,9 +573,9 @@ describe("Painel: /painel/convites", () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     vi.spyOn(lib, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
     const definir = vi.spyOn(lib, "definirSenha");
-    vi.spyOn(lib, "enviarLinkNovo").mockResolvedValue(LINK_NOVO);
-    const aoSairDeTodos = vi.fn();
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={aoSairDeTodos}
+    vi.spyOn(lib, "emailDaSessao").mockResolvedValue(LINK_NOVO);
+    const aoRecuperarSenha = vi.fn();
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={aoRecuperarSenha}
       gravacaoAnterior={Promise.resolve({ incerto: true })} />);
 
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
@@ -584,14 +584,14 @@ describe("Painel: /painel/convites", () => {
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Aceitar o convite/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Receber um link novo" }));
-    await waitFor(() => expect(aoSairDeTodos).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(aoRecuperarSenha).toHaveBeenCalledTimes(1));
     expect(definir).not.toHaveBeenCalled();
   });
 
   it("página recarregada com a senha desta sessão sem resposta: trava de novo, sem formulário", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true });
     const pendente = vi.spyOn(lib, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={vi.fn()} />);
 
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Senha")).not.toBeInTheDocument();
@@ -619,7 +619,7 @@ describe("Painel: /painel/convites", () => {
       .mockRejectedValueOnce(new Error("rede"))
       .mockResolvedValue({ sessao: true, definirSenha: true });
     const pendente = vi.spyOn(lib, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()} />);
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={vi.fn()} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByText(/A conexão caiu ao salvar a senha/)).toBeInTheDocument();
@@ -634,7 +634,7 @@ describe("Painel: /painel/convites", () => {
       .mockRejectedValueOnce(new Error("rede"))
       .mockResolvedValue({ sessao: true, definirSenha: true });
     const pendente = vi.spyOn(lib, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
-    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoSairDeTodos={vi.fn()}
+    render(<ConvitesTela aoAceitar={vi.fn()} aoIrParaPainel={vi.fn()} aoRecuperarSenha={vi.fn()}
       gravacaoAnterior={Promise.resolve(null)} />);
 
     expect(await screen.findByText(/Não foi possível carregar os seus convites/)).toBeInTheDocument();

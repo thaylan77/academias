@@ -5,10 +5,9 @@ import {
   Resultado,
   aceitarConvite,
   aceiteNaAba,
-  avisoDoLinkNovo,
   confirmarAceite,
   definirSenha,
-  enviarLinkNovo,
+  emailDaSessao,
   esquecerAceite,
   listarMeusConvites,
   meuConviteAceito,
@@ -150,7 +149,7 @@ export async function concluirRenovacao(
  * `gravacaoAnterior`: gravação de uma montagem anterior (a pessoa saiu e
  * voltou com ela ainda correndo, ou com a renovação pendente). A tela não
  * começa outra antes de ela terminar e herda a renovação que faltar.
- * `aoSairDeTodos`: a saída global do painel, com o aviso para a tela de login;
+ * `aoRecuperarSenha`: a saída global do painel pela sessão, seguida do link novo para o e-mail;
  * é a única saída da senha incerta, depois de mandar um link novo.
  */
 export const ConvitesTela: React.FC<{
@@ -158,7 +157,7 @@ export const ConvitesTela: React.FC<{
   aoIrParaPainel: () => void;
   aoGravar?: (fim: Promise<RenovacaoQueFalta>) => void;
   gravacaoAnterior?: Promise<RenovacaoQueFalta>;
-  aoSairDeTodos?: (aviso: string, sessaoEsperada?: string) => void;
+  aoRecuperarSenha?: (email: string, sessaoEsperada?: string) => void;
   /** O Sair que o cabeçalho deve oferecer; undefined: a tela ainda não conferiu a senha. */
   aoModoDeSair?: (modo: ModoDeSair | undefined) => void;
 }> = (props) => {
@@ -172,7 +171,7 @@ export const ConvitesTela: React.FC<{
   };
   const aoAceitar = livre(props.aoAceitar);
   const aoIrParaPainel = livre(props.aoIrParaPainel);
-  const aoSairDeTodos = props.aoSairDeTodos && livre(props.aoSairDeTodos);
+  const aoRecuperarSenha = props.aoRecuperarSenha && livre(props.aoRecuperarSenha);
   const { gravacaoAnterior } = props;
   // Roda a gravação e a entrega ao painel antes de esperar por ela.
   const gravando = (fazer: () => Promise<RenovacaoQueFalta>) => {
@@ -593,21 +592,20 @@ export const ConvitesTela: React.FC<{
       aplicarSenha(res);
     });
 
-  // Senha incerta: o link do convite já foi usado. Manda um link novo e só
-  // então sai de todos os aparelhos; sem o link, a sessão continua (travada).
-  // Tudo pela sessão da tela: o link vai para o e-mail dela e a saída global
-  // revoga só ela (e as do mesmo login). Tela fechada ou login trocado no
-  // meio: para.
+  // Senha incerta: o link do convite já foi usado. Lê o e-mail da sessão da
+  // tela e entrega ao painel, que sai de todos os aparelhos por ela e só
+  // então manda o link novo (antes, a gravação atrasada podia apagar o token
+  // dele). Tela fechada ou login trocado no meio: para.
   const pedirLinkNovo = () =>
     executar(async () => {
       const sessao = estado.sessaoId;
-      const res = await enviarLinkNovo(sessao);
+      const res = await emailDaSessao(sessao);
       if (!viva.current || loginTrocado.current) return;
       if (!res.sucesso) {
         setAviso({ linha: "pendente", tipo: "erro", texto: res.mensagem });
         return;
       }
-      aoSairDeTodos?.(avisoDoLinkNovo(res.email), sessao);
+      aoRecuperarSenha?.(res.email, sessao);
     });
 
   // Renova de novo, sem repetir a senha nem o aceite. No aceite incerto,
@@ -696,7 +694,7 @@ export const ConvitesTela: React.FC<{
           <Button size="sm" variant="outline" disabled={ocupado} onClick={() => reconferirSenha(pendente)}>
             Conferir de novo
           </Button>
-          {aoSairDeTodos && (
+          {aoRecuperarSenha && (
             <Button size="sm" variant="outline" disabled={ocupado} onClick={pedirLinkNovo}>
               Receber um link novo
             </Button>

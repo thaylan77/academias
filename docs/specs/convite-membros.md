@@ -457,9 +457,12 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   Na senha incerta, a tela oferece conferir de novo (consulta a prova, sem
   reenviar a senha; só a prova no banco libera) e pedir um link novo (link
   mágico para `/painel/convites`, sem criar conta, porque o do convite é
-  de uso único) e sair de todos os aparelhos (`signOut` global). Como a
-  função exige a sessão viva com trava, a tentativa atrasada termina antes
-  da saída ou é recusada.
+  de uso único). O link novo vem **depois** da saída de todos os aparelhos
+  pela sessão da tentativa (o e-mail é lido antes): como a função exige a
+  sessão viva com trava, a tentativa atrasada termina antes da saída ou é
+  recusada, e não apaga o token de uso único do link novo (a gravação da
+  senha apaga os da conta). Se o link falhar depois da saída, a tela de
+  login avisa e oferece reenviar para o mesmo e-mail.
 
 **Dependência de ambiente:** o SMTP padrão do Supabase só entrega para os
 e-mails da equipe do projeto e tem limite baixo por hora. Para convidar

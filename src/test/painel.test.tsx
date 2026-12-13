@@ -16,6 +16,7 @@ function abrir(caminho: string) {
 describe("Painel da equipe: entrada e escolha de academia", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(convites, "enviarLinkPara").mockImplementation(async (email) => ({ sucesso: true, email }));
     localStorage.clear();
     abrir("/painel");
   });
@@ -433,6 +434,7 @@ describe("Painel da equipe: convites", () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(convites, "enviarLinkPara").mockImplementation(async (email) => ({ sucesso: true, email }));
     localStorage.clear();
     abrir("/painel");
     vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([]);
@@ -878,7 +880,7 @@ describe("Painel da equipe: convites", () => {
     const renovar = vi.spyOn(convites, "renovarSessao").mockResolvedValue(true);
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
     vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
-    vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     abrir("/painel/convites");
     render(<PainelApp />);
 
@@ -913,7 +915,7 @@ describe("Painel da equipe: convites", () => {
     vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
     vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
-    vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     abrir("/painel/convites");
     render(<PainelApp />);
 
@@ -928,6 +930,47 @@ describe("Painel da equipe: convites", () => {
     expect(screen.getByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
   });
 
+  it("link novo da senha incerta: primeiro sai de todos os aparelhos pela sessão da tentativa, depois manda o link", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    const ordem: string[] = [];
+    vi.spyOn(painel, "sairDoPainel").mockImplementation(async (escopo, sessao) => {
+      ordem.push(`sair:${escopo}:${sessao}`);
+      return true;
+    });
+    vi.spyOn(convites, "enviarLinkPara").mockImplementation(async (email) => {
+      ordem.push(`link:${email}`);
+      return { sucesso: true, email };
+    });
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    expect(await screen.findByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
+    expect(ordem).toEqual(["sair:global:s1", "link:ana@a.test"]);
+  });
+
+  it("link que falha depois da saída: a tela de login avisa e reenvia para o mesmo e-mail", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
+    const link = vi
+      .spyOn(convites, "enviarLinkPara")
+      .mockResolvedValueOnce({ sucesso: false, mensagem: "Muitos pedidos seguidos. Espere um minuto e peça o link de novo." })
+      .mockImplementation(async (email) => ({ sucesso: true, email }));
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    expect(await screen.findByText(/o link novo para ana@a.test não foi enviado/)).toBeInTheDocument();
+    expect(screen.getByText(/Espere um minuto/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reenviar o link" }));
+    expect(await screen.findByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
+    expect(link.mock.calls).toEqual([["ana@a.test"], ["ana@a.test"]]);
+  });
+
   it("senha incerta e depois Voltar: link novo que não sai mostra o erro e não sai", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
@@ -936,7 +979,7 @@ describe("Painel da equipe: convites", () => {
     vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
     vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
-    vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "Não foi possível enviar o link. Verifique a conexão e tente de novo." });
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: false, mensagem: "Não foi possível enviar o link. Verifique a conexão e tente de novo." });
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValue(true);
     abrir("/painel/convites");
     render(<PainelApp />);
@@ -961,7 +1004,7 @@ describe("Painel da equipe: convites", () => {
     vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
     vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
     vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
-    const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    const link = vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     const sair = vi.spyOn(painel, "sairDoPainel").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     abrir("/painel/convites");
     render(<PainelApp />);
@@ -1009,7 +1052,7 @@ describe("Painel da equipe: convites", () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });
     vi.spyOn(convites, "idDaSessao").mockResolvedValueOnce("s1").mockResolvedValue("s2");
-    const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "O login mudou em outra aba." });
+    const link = vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: false, mensagem: "O login mudou em outra aba." });
     abrir("/painel/alpha");
     render(<PainelApp />);
 
@@ -1030,7 +1073,7 @@ describe("Painel da equipe: convites", () => {
       .spyOn(convites, "pendenciaDaSenha")
       .mockResolvedValueOnce({ sessaoId: "s1" })
       .mockResolvedValue({ sessaoId: "s2" });
-    const link = vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: false, mensagem: "falhou" });
+    const link = vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: false, mensagem: "falhou" });
     const sair = vi.spyOn(painel, "sairDoPainel");
     abrir("/painel/alpha");
     render(<PainelApp />);
@@ -1074,7 +1117,7 @@ describe("Painel da equipe: convites", () => {
     });
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValueOnce({ sessaoId: "s1" }).mockResolvedValue(null);
-    vi.spyOn(convites, "enviarLinkNovo").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
     let soltarSaida: (v: boolean) => void = () => {};
     vi.spyOn(painel, "sairDoPainel").mockImplementation(() => new Promise((r) => (soltarSaida = r)));
     abrir("/painel/alpha");
