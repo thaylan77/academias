@@ -23,6 +23,8 @@ import {
   situacaoDaConta,
   validarSenha,
   verificarSegundoFator,
+  listarFatoresDoApp,
+  FatorDoApp,
 } from "../../lib/convites";
 import { PAPEL_NA_FRASE } from "../../lib/equipe";
 import { Button } from "../../components/ui/button";
@@ -193,6 +195,8 @@ export const ConvitesTela: React.FC<{
   // Senha recusada por mfa_necessario: fica só na memória da tela até o
   // código do app autenticador ser verificado, e então é reenviada.
   const [senhaEsperandoFator, setSenhaEsperandoFator] = useState<string | null>(null);
+  // Apps autenticadores da conta (mais de um: a pessoa escolhe qual gerou o código).
+  const [fatores, setFatores] = useState<FatorDoApp[]>([]);
   // Depois da trava, nada muda a tela (só a própria trava).
   const setEstado = useCallback((v: React.SetStateAction<Estado>) => {
     if (!loginTrocado.current) definirEstado(v);
@@ -557,11 +561,11 @@ export const ConvitesTela: React.FC<{
 
   // Código do segundo fator: verifica na sessão da tela e reenvia a senha
   // guardada, na mesma ação (os botões seguem travados).
-  const confirmarFator = (codigo: string) =>
+  const confirmarFator = (codigo: string, fatorId?: string) =>
     executarSenha(async () => {
       const senha = senhaEsperandoFator;
       if (senha === null) return;
-      const v = await verificarSegundoFator(codigo, estado.sessaoId);
+      const v = await verificarSegundoFator(codigo, estado.sessaoId, fatorId);
       if (!viva.current || loginTrocado.current) return;
       if (!v.sucesso) {
         setAviso({ linha: "fator", tipo: "erro", texto: v.mensagem });
@@ -600,7 +604,10 @@ export const ConvitesTela: React.FC<{
       }
       if (!res.sucesso && res.hint === "mfa_necessario") {
         // Nada foi gravado: pede o código e reenvia a mesma senha.
-        if (viva.current) setSenhaEsperandoFator(senha);
+        const lista = await listarFatoresDoApp().catch(() => []);
+        if (!viva.current) return;
+        setFatores(lista);
+        setSenhaEsperandoFator(senha);
         return;
       }
       aplicarSenha(res);
@@ -756,7 +763,7 @@ export const ConvitesTela: React.FC<{
   // Com o segundo fator pedido, o código no lugar do formulário da senha.
   const formDaSenha =
     senhaEsperandoFator !== null ? (
-      <FormFator ocupado={ocupado} erroDoServidor={aviso?.linha === "fator" ? aviso.texto : null}
+      <FormFator ocupado={ocupado} fatores={fatores} erroDoServidor={aviso?.linha === "fator" ? aviso.texto : null}
         aoEditar={() => { if (aviso?.linha === "fator") setAviso(null); }} aoConfirmar={confirmarFator}
         aoVoltar={() => { setSenhaEsperandoFator(null); setAviso(null); }} />
     ) : (
@@ -923,12 +930,15 @@ const FormSenha: React.FC<{
 
 const FormFator: React.FC<{
   ocupado: boolean;
+  fatores: FatorDoApp[];
   erroDoServidor: string | null;
   aoEditar: () => void;
-  aoConfirmar: (codigo: string) => void;
+  aoConfirmar: (codigo: string, fatorId?: string) => void;
   aoVoltar: () => void;
-}> = ({ ocupado, erroDoServidor, aoEditar, aoConfirmar, aoVoltar }) => {
+}> = ({ ocupado, fatores, erroDoServidor, aoEditar, aoConfirmar, aoVoltar }) => {
   const [codigo, setCodigo] = useState("");
+  const escolher = fatores.length > 1;
+  const [fatorId, setFatorId] = useState<string | undefined>(undefined);
   const [erro, setErro] = useState<string | null>(null);
   const mensagem = erro ?? erroDoServidor;
   const descricao = mensagem ? "convite-fator-ajuda convite-fator-erro" : "convite-fator-ajuda";
@@ -939,12 +949,29 @@ const FormFator: React.FC<{
         e.preventDefault();
         if (ocupado) return;
         const limpo = codigo.replace(/\s/g, "");
-        const problema = /^\d{6}$/.test(limpo) ? null : "Digite os 6 números do app autenticador.";
+        const problema =
+          escolher && !fatorId
+            ? "Escolha o app autenticador que gerou o código."
+            : /^\d{6}$/.test(limpo)
+              ? null
+              : "Digite os 6 números do app autenticador.";
         setErro(problema);
         aoEditar();
-        if (!problema) aoConfirmar(limpo);
+        if (!problema) aoConfirmar(limpo, escolher ? fatorId : undefined);
       }}
     >
+      {escolher && (
+        <fieldset className="space-y-1.5">
+          <legend className="mb-1 text-sm font-medium">Qual app gerou o código?</legend>
+          {fatores.map((f) => (
+            <label key={f.id} className="flex items-center gap-2 text-sm text-zinc-300">
+              <input type="radio" name="convite-fator-app" value={f.id} checked={fatorId === f.id} disabled={ocupado}
+                onChange={() => { setFatorId(f.id); setErro(null); aoEditar(); }} className="accent-red-500" />
+              {f.nome}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <div className="space-y-1.5">
         <Label htmlFor="convite-fator">Código do app autenticador</Label>
         <Input id="convite-fator" inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={codigo}

@@ -560,7 +560,8 @@ Implementado na issue #102:
   `mfa_necessario` enquanto a sessão está em `aal1`. A tela guarda a senha
   digitada só na memória, pede "Código do app autenticador", verifica o
   fator na sessão da tela (`challengeAndVerify`; com o login trocado em
-  outra aba, nada é verificado) e reenvia a mesma senha. Vale para a senha
+  outra aba, nada é verificado) e reenvia a mesma senha. Com mais de
+  um app autenticador verificado, a pessoa escolhe qual gerou o código. Vale para a senha
   do convite e para a senha nova do vínculo suspenso.
 - **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
   quer você na equipe como <papel>"). Com `app_metadata.definir_senha`, a

@@ -546,6 +546,17 @@ export async function confirmarAceite(academiaId: string): Promise<Resultado> {
 }
 
 export type ResultadoDoFator = { sucesso: true } | { sucesso: false; mensagem: string };
+export type FatorDoApp = { id: string; nome: string };
+
+/** Apps autenticadores (TOTP) verificados da conta, na ordem do Auth. */
+export async function listarFatoresDoApp(): Promise<FatorDoApp[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase.auth.mfa.listFactors();
+  if (error) throw error;
+  return data.totp
+    .filter((f) => f.status === "verified")
+    .map((f, i) => ({ id: f.id, nome: f.friendly_name?.trim() || `App autenticador ${i + 1}` }));
+}
 
 /**
  * Segundo fator (TOTP) da conta, para a concluir-senha, que exige aal2 em
@@ -553,18 +564,24 @@ export type ResultadoDoFator = { sucesso: true } | { sucesso: false; mensagem: s
  * a tela; com o login trocado em outra aba, nada é verificado. A sessão segue
  * a mesma (o token novo sai com aal2).
  */
-export async function verificarSegundoFator(codigo: string, sessaoDaTela?: string): Promise<ResultadoDoFator> {
+export async function verificarSegundoFator(
+  codigo: string,
+  sessaoDaTela?: string,
+  fatorId?: string,
+): Promise<ResultadoDoFator> {
   const naoDeu = "Não foi possível verificar o código. Verifique a conexão e tente de novo.";
   if (!supabase) return { sucesso: false, mensagem: naoDeu };
   const atual = await sessaoDoToken().catch(() => null);
   if (!atual) return { sucesso: false, mensagem: MENSAGEM_DO_HINT.sem_sessao };
   if (sessaoDaTela && atual.sessaoId !== sessaoDaTela) return { sucesso: false, mensagem: MSG_LOGIN_TROCADO };
-  const { data, error } = await supabase.auth.mfa.listFactors();
-  if (error) return { sucesso: false, mensagem: naoDeu };
-  const fator = data.totp.find((f) => f.status === "verified");
-  if (!fator) {
+  const fatores = await listarFatoresDoApp().catch(() => null);
+  if (!fatores) return { sucesso: false, mensagem: naoDeu };
+  if (fatores.length === 0) {
     return { sucesso: false, mensagem: "Nenhum app autenticador verificado nesta conta. Fale com o suporte." };
   }
+  // Mais de um app: vale o que a pessoa escolheu (o código é de um só).
+  const fator = fatorId ? fatores.find((f) => f.id === fatorId) : fatores.length === 1 ? fatores[0] : undefined;
+  if (!fator) return { sucesso: false, mensagem: "Escolha o app autenticador que gerou o código." };
   const { error: erro } = await supabase.auth.mfa.challengeAndVerify({ factorId: fator.id, code: codigo });
   if (erro) {
     return {

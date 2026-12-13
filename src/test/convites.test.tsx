@@ -131,8 +131,36 @@ describe("Painel: /painel/convites", () => {
     fireEvent.change(screen.getByLabelText("Código do app autenticador"), { target: { value: "123 456" } });
     fireEvent.click(screen.getByRole("button", { name: "Verificar e salvar a senha" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Senha salva. Seu acesso à equipe voltou."));
-    expect(verificar).toHaveBeenLastCalledWith("123456", "s1");
+    expect(verificar).toHaveBeenLastCalledWith("123456", "s1", undefined);
     expect(definir).toHaveBeenLastCalledWith("senha-forte-1", "s1");
+  });
+
+  it("conta com dois apps autenticadores: escolhe o app e o código vai para ele", async () => {
+    vi.spyOn(lib, "listarMeusConvites").mockResolvedValue([]);
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false, esperaProva: true, sessaoId: "s1" });
+    vi.spyOn(lib, "definirSenha")
+      .mockResolvedValueOnce({ sucesso: false, hint: "mfa_necessario", mensagem: "x" })
+      .mockResolvedValueOnce({ sucesso: true, sessaoRenovada: true });
+    vi.spyOn(lib, "listarFatoresDoApp").mockResolvedValue([
+      { id: "f1", nome: "Celular antigo" },
+      { id: "f2", nome: "Celular novo" },
+    ]);
+    const verificar = vi.spyOn(lib, "verificarSegundoFator").mockResolvedValue({ sucesso: true });
+    montar();
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+
+    fireEvent.change(await screen.findByLabelText("Código do app autenticador"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verificar e salvar a senha" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Escolha o app");
+    expect(verificar).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText("Celular novo"));
+    fireEvent.click(screen.getByRole("button", { name: "Verificar e salvar a senha" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Senha salva."));
+    expect(verificar).toHaveBeenCalledWith("123456", "s1", "f2");
   });
 
   it("senha nova num login com senha (não pelo link): explica como entrar pelo link", async () => {

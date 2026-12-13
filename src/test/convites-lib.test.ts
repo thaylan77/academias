@@ -696,6 +696,18 @@ describe("convites: verificarSegundoFator (concluir-senha pede aal2)", () => {
     expect(await verificarSegundoFator("000000", "s1")).toMatchObject({ sucesso: false, mensagem: expect.stringMatching(/Código inválido/) });
   });
 
+  it("dois apps: só verifica com o escolhido", async () => {
+    falso.fatores.mockResolvedValue({
+      data: { totp: [{ id: "f1", status: "verified", friendly_name: "Celular antigo" }, { id: "f2", status: "verified" }] },
+      error: null,
+    });
+    falso.verificar.mockResolvedValue({ data: {}, error: null });
+    expect(await verificarSegundoFator("123456", "s1")).toMatchObject({ sucesso: false, mensagem: expect.stringMatching(/Escolha/) });
+    expect(falso.verificar).not.toHaveBeenCalled();
+    expect(await verificarSegundoFator("123456", "s1", "f2")).toEqual({ sucesso: true });
+    expect(falso.verificar).toHaveBeenCalledWith({ factorId: "f2", code: "123456" });
+  });
+
   it("login trocado em outra aba: não verifica nada", async () => {
     expect(await verificarSegundoFator("123456", "s-outra")).toMatchObject({ sucesso: false });
     expect(falso.fatores).not.toHaveBeenCalled();
