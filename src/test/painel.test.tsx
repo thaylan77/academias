@@ -1250,6 +1250,43 @@ describe("Painel da equipe: convites", () => {
     expect(window.location.pathname).toBe("/painel/alpha");
   });
 
+  it("outra sessão assume durante a saída global: o Sair da sessão nova encerra antes da antiga terminar", async () => {
+    let avisar: (id: string | null, sessao: string | null) => void = () => {};
+    vi.spyOn(painel, "observarSessao").mockImplementation((cb) => {
+      avisar = cb;
+      cb("u1", "s1");
+      return () => {};
+    });
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValueOnce({ sessaoId: "s1" }).mockResolvedValue(null);
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    let soltarAntiga: (v: boolean) => void = () => {};
+    let soltarNova: (v: boolean) => void = () => {};
+    const sair = vi
+      .spyOn(painel, "sairDoPainel")
+      .mockImplementationOnce(() => new Promise((r) => (soltarAntiga = r)))
+      .mockImplementationOnce(() => new Promise((r) => (soltarNova = r)));
+    abrir("/painel/alpha");
+    render(<PainelApp />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+    await waitFor(() => expect(sair).toHaveBeenCalledWith("global", "s1"));
+    act(() => avisar("u1", "s2"));
+    expect(await screen.findByRole("heading", { name: "Academia Alpha" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sair" }));
+    await waitFor(() => expect(sair).toHaveBeenCalledTimes(2));
+    expect(sair.mock.calls[1]).toEqual(["local", undefined]);
+    // A conclusão da saída antiga não libera a trava da nova: outro clique é ignorado.
+    await act(async () => soltarAntiga(true));
+    fireEvent.click(screen.queryByRole("button", { name: "Sair" }) ?? document.body);
+    expect(sair).toHaveBeenCalledTimes(2);
+
+    act(() => avisar(null, null));
+    await act(async () => soltarNova(true));
+    expect(await screen.findByText("Painel da equipe")).toBeInTheDocument();
+  });
+
   it("senha incerta em /painel/convites: o Sair do cabeçalho é a saída global pela sessão da tentativa", async () => {
     vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValue({ sessaoId: "s1" });

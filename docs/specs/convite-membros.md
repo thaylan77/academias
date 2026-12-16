@@ -479,7 +479,9 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   conta como saída feita, a sessão guardada sai se ainda for a dela e o
   link segue. Uma saída por vez: até o fim do envio do link, os botões de
   sair ficam desligados e um clique repetido é ignorado (uma revogação e
-  um envio). Se o link falhar depois da saída, a tela de
+  um envio). A trava é da sessão que começou a saída: se outra sessão
+  assume o painel no meio, o Sair dela funciona na hora, e a conclusão da
+  saída antiga não libera a trava da nova. Se o link falhar depois da saída, a tela de
   login avisa e oferece reenviar para o mesmo e-mail (a resposta atrasada
   do reenvio não desfaz um login feito no meio). Sem esse aviso (página
   recarregada ou fechada), o login do painel e a tela sem sessão de

@@ -123,8 +123,10 @@ export const PainelApp: React.FC = () => {
   const sessaoAtual = useRef<string | null | undefined>(undefined);
   // Quantas vezes outra sessão entrou neste navegador (descarta a saída antiga).
   const trocasDeSessao = useRef(0);
-  // Saída em andamento (ref para a trava síncrona; estado para a tela).
-  const saidaEmCurso = useRef(false);
+  // Saída em andamento, pela sessão que a começou (o valor de
+  // trocasDeSessao): outra sessão que assume o painel começa a sua própria
+  // saída. Ref para a trava síncrona; estado para a tela.
+  const saidaEmCurso = useRef<number | null>(null);
   const [saidaEmAndamento, setSaidaEmAndamento] = useState(false);
   // Usuário que a tentativa do formulário está gravando agora: o SIGNED_IN
   // dele é da própria tentativa, não de outra aba.
@@ -293,6 +295,8 @@ export const PainelApp: React.FC = () => {
         // Entrou outra sessão (não a saída): a saída em andamento não é dela.
         if (sessaoId !== null && sessaoAnterior !== sessaoId) {
           trocasDeSessao.current++;
+          // A saída em andamento era da sessão anterior: a nova pode sair.
+          setSaidaEmAndamento(false);
           saindo.current = false;
         }
         if (anterior === usuarioId && !outraSessao) return;
@@ -335,14 +339,19 @@ export const PainelApp: React.FC = () => {
   // revoga de novo nem pede outro link (uma resposta atrasada de um segundo
   // envio sobrescreveria a do primeiro).
   const encerrar = async (escopo: "local" | "global", aviso?: string, sessaoEsperada?: string, linkPara?: string) => {
-    if (saidaEmCurso.current) return;
-    saidaEmCurso.current = true;
+    const minha = trocasDeSessao.current;
+    if (saidaEmCurso.current === minha) return;
+    saidaEmCurso.current = minha;
     setSaidaEmAndamento(true);
     try {
       await encerrarUmaVez(escopo, aviso, sessaoEsperada, linkPara);
     } finally {
-      saidaEmCurso.current = false;
-      setSaidaEmAndamento(false);
+      // Só libera a trava se ainda for desta saída: a de uma sessão nova,
+      // começada no meio, fica.
+      if (saidaEmCurso.current === minha) {
+        saidaEmCurso.current = null;
+        setSaidaEmAndamento(false);
+      }
     }
   };
   const encerrarUmaVez = async (escopo: "local" | "global", aviso?: string, sessaoEsperada?: string, linkPara?: string) => {
