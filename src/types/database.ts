@@ -560,6 +560,8 @@ isOneToOne: false
                            },
 "aceitar_convite":
 { Args: { "p_convite_id": string }; Returns: string
+                           } |
+{ Args: { "p_convite_id": string,"p_papel_esperado": string }; Returns: string
                            },
 "aluno_sem_dados_pessoais":
 { Args: { "p_aluno": Database["public"]['Tables']["alunos"]['Row'] }; Returns: boolean
