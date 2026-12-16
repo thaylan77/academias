@@ -205,6 +205,7 @@ membro, nem o contrário.
 | `ja_membro` | `criar_convite_interna`, `aceitar_convite` | o e-mail já é membro ativo da equipe nesta academia |
 | `convite_invalido` | `cancelar_convite`, `aceitar_convite`, `recusar_convite` | inexistente, de outra academia, não pendente, vencido (no aceite), de outro e-mail, ou de quem perdeu o acesso |
 | `convite_reenvio_cedo` | `criar_convite_interna` | menos de 60 segundos desde o último envio |
+| `convite_mudou` | `reenviar_convite_interna` | o convite reenviado pela lista não está mais pendente, é de outra academia ou mudou de papel (HTTP 409 na `convidar-membro`) |
 | `limite_convites` | `criar_convite_interna` | 30 convites novos na academia nas últimas 24 horas |
 | `senha_pendente` | `aceitar_convite` | conta criada ou protegida pelo convite e ainda sem senha definida |
 | `ultimo_dono` | gatilho de `membros_academia` | a alteração deixaria a academia sem dono ativo |
@@ -552,7 +553,11 @@ Implementado na issue #102:
   (respostas tardias são descartadas). Leitura sem resposta em 15 s conta
   como falha passageira. Reenviar e "Convidar de novo"
   chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
-  pendente).
+  pendente) e com o `convite_id` visto: a função usa
+  `reenviar_convite_interna`, que confere, sob as travas, que o convite
+  ainda está pendente com o mesmo papel. Se outra sessão o cancelou ou o
+  reenviou com outro papel, nada é enviado (`convite_mudou`), a tela avisa
+  e recarrega a lista. Uma tela antiga não recria um convite de dono.
   Trocar o papel, desativar e reativar só valem sobre o vínculo como a tela
   o mostrava: o update filtra também pelo papel e pelo estado vistos. Se
   outra sessão mudou o vínculo antes, nada é gravado, a tela avisa e
