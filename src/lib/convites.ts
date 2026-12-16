@@ -213,20 +213,34 @@ function renovacaoPendente(sessaoId: string): boolean {
   }
 }
 
+/**
+ * Presa à sessão em que começou: o refresh, a conferência do vínculo e a
+ * limpeza da marca valem só para ela. Login trocado no meio (outra aba):
+ * devolve false sem apagar marca nenhuma. Toda leitura fica dentro do prazo.
+ */
 export async function renovarSessao(academiaId?: string): Promise<boolean> {
   if (!supabase) return false;
+  const inicio = await comPrazo(sessaoDoToken().catch(() => null), PRAZO_DA_TENTATIVA_MS, null);
+  if (!inicio) return false;
+  const daMesma = async () => (await sessaoDoToken().catch(() => null))?.sessaoId === inicio.sessaoId;
   for (let tentativa = 0; tentativa < TENTATIVAS_DE_RENOVAR; tentativa++) {
     if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
-    const valeu = await comPrazo(
-      (async () => (await refreshComPrazo()) && (await vinculosValendo(academiaId)))().catch(() => false),
+    const fim = await comPrazo(
+      (async (): Promise<"ok" | "falhou" | "trocou"> => {
+        if (!(await daMesma())) return "trocou";
+        if (!(await refreshComPrazo())) return "falhou";
+        if (!(await daMesma())) return "trocou";
+        if (!(await vinculosValendo(academiaId))) return "falhou";
+        // A consulta saiu com o token desta sessão: o login não mudou até aqui.
+        if (!(await daMesma())) return "trocou";
+        esquecerRenovacao(inicio.sessaoId);
+        return "ok";
+      })().catch(() => "falhou" as const),
       PRAZO_DA_TENTATIVA_MS,
-      false,
+      "falhou",
     );
-    if (valeu) {
-      const atual = await sessaoDoToken().catch(() => null);
-      if (atual) esquecerRenovacao(atual.sessaoId);
-      return true;
-    }
+    if (fim === "ok") return true;
+    if (fim === "trocou") return false;
   }
   return false;
 }

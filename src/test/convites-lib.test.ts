@@ -18,20 +18,25 @@ const falso = vi.hoisted(() => ({
   aoMudarAuth: { fn: null as null | ((evento: string, sessao: { access_token: string } | null) => void) },
   pararAuth: vi.fn(),
   fatores: vi.fn(),
+  // Chamado a cada getSession; devolver uma promessa faz a leitura esperar por ela.
+  antesDaSessao: { fn: null as null | (() => Promise<void> | void) },
   verificar: vi.fn(),
 }));
 
 vi.mock("../lib/supabase", () => ({
   supabase: {
     auth: {
-      getSession: async () => ({
+      getSession: async () => {
+        await falso.antesDaSessao.fn?.();
+        return {
         data: {
           session: falso.semSessao.valor
             ? null
             : { user: { id: "u1", email: falso.email.valor }, access_token: falso.token.valor },
         },
         error: null,
-      }),
+        };
+      },
       signInWithOtp: falso.otp,
       mfa: { listFactors: falso.fatores, challengeAndVerify: falso.verificar },
       getUser: falso.usuario,
@@ -81,6 +86,60 @@ import {
 
 const valendo = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: { id } });
 const antesDoMarco = (id: string, papel = "professor"): Vinculo => ({ academia_id: id, papel, academias: null });
+
+describe("convites: renovarSessao presa à sessão em que começou", () => {
+  const MARCA = (s: string) => `honorteam:renovar-depois-da-senha:${s}`;
+  beforeEach(() => {
+    localStorage.clear();
+    falso.antesDaSessao.fn = null;
+    falso.token.valor = tokenCom({ session_id: "s1" });
+    falso.refresh.mockReset().mockResolvedValue({ error: null });
+  });
+  afterEach(() => {
+    falso.antesDaSessao.fn = null;
+  });
+
+  it("vínculo confere e a leitura final da sessão trava: vence no prazo, devolve false e a marca fica", async () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem(MARCA("s1"), String(Date.now()));
+      let leituras = 0;
+      falso.vinculos.mockReset().mockImplementation(() => {
+        // Depois da consulta, a próxima leitura da sessão nunca termina.
+        falso.antesDaSessao.fn = () => (++leituras > 0 ? new Promise<void>(() => {}) : undefined);
+        return [valendo("a")];
+      });
+      const r = renovarSessao("a");
+      await vi.runAllTimersAsync();
+      await expect(r).resolves.toBe(false);
+      expect(localStorage.getItem(MARCA("s1"))).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("login trocado em outra aba entre a consulta e a limpeza: false, e a marca da sessão nova fica", async () => {
+    localStorage.setItem(MARCA("s1"), String(Date.now()));
+    localStorage.setItem(MARCA("s2"), String(Date.now()));
+    falso.vinculos.mockReset().mockImplementation(() => {
+      falso.token.valor = tokenCom({ session_id: "s2" });
+      return [valendo("a")];
+    });
+    await expect(renovarSessao("a")).resolves.toBe(false);
+    expect(localStorage.getItem(MARCA("s2"))).not.toBeNull();
+    expect(localStorage.getItem(MARCA("s1"))).not.toBeNull();
+    expect(falso.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("mesma sessão do começo ao fim: true e só a marca dela sai", async () => {
+    localStorage.setItem(MARCA("s1"), String(Date.now()));
+    localStorage.setItem(MARCA("s9"), String(Date.now()));
+    falso.vinculos.mockReset().mockReturnValue([valendo("a")]);
+    await expect(renovarSessao("a")).resolves.toBe(true);
+    expect(localStorage.getItem(MARCA("s1"))).toBeNull();
+    expect(localStorage.getItem(MARCA("s9"))).not.toBeNull();
+  });
+});
 
 describe("convites: renovarSessao com a conferência do vínculo pendurada", () => {
   it("refresh responde e a consulta dos vínculos nunca: cada tentativa vence no prazo e devolve false", async () => {
