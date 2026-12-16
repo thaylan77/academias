@@ -147,7 +147,6 @@ describe("Painel: equipe", () => {
   it("dono rebaixado a admin durante uma troca recusada: o formulário perde a opção dono e não reenvia", async () => {
     const trocar = vi.spyOn(lib, "trocarPapel").mockResolvedValue({
       sucesso: false,
-      hint: "sem_permissao",
       mensagem: "Você não pode atribuir esse papel.",
     });
     montar("dono");
