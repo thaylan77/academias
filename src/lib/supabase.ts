@@ -12,6 +12,7 @@ import {
 import { ACADEMIA_DEMO_A, ACADEMIA_DEMO_B } from "./mock-data";
 import { mapearErroRpc } from "./rpc-errors";
 import { lerAcademiaPublica, lerTokenCheckin, lerTurmasAbertasTotem } from "./leitura-rpc";
+import { vigiarSaidaEntreAbas } from "./saida-entre-abas";
 
 const supabaseUrl = import.meta.env?.VITE_SUPABASE_URL || "";
 const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || "";
@@ -83,6 +84,13 @@ export const supabase = (supabaseUrl && supabaseAnonKey)
       global: { fetch: fetchQuePreservaSessao },
     })
   : null;
+
+// Saída feita em outra aba apagando a sessão guardada (saída global da senha
+// incerta): a aba que usava essa sessão recarrega (saida-entre-abas.ts).
+if (supabase && typeof window !== "undefined") {
+  const chave = (supabase.auth as unknown as { storageKey?: string }).storageKey;
+  if (chave) vigiarSaidaEntreAbas(supabase, chave);
+}
 
 /**
  * Cliente sem sessão guardada, sem renovação automática e sem aviso entre

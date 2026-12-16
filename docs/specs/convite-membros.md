@@ -444,6 +444,10 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   andamento (aceite, recusa, senha, link) não muda a tela, não recarrega a
   lista nem avisa o painel. O painel também trata outra sessão do mesmo
   login como troca: recarrega pela sessão nova.
+  A saída global da senha incerta apaga a sessão guardada sem o signOut
+  local do SDK: as outras abas (painel, portal) ouvem a remoção pelo evento
+  `storage` e, se a sessão removida for a delas, recarregam e caem no
+  login (`saida-entre-abas.ts`); uma sessão nova de outra aba não é tocada.
   O link novo e a saída global da senha incerta (inclusive o Sair do
   cabeçalho, no painel e em `/painel/convites`, onde a tela diz ao
   cabeçalho qual Sair vale: local, global pela sessão da tentativa, ou
