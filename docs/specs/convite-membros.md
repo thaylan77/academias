@@ -578,7 +578,10 @@ Implementado na issue #102:
   aceite não é repetido às cegas. Recusar (nesta tela) e cancelar (na
   Equipe) também mandam o papel mostrado: um convite reenviado com outro
   papel não é encerrado sem ser visto, a lista recarrega e a ação pede
-  outra confirmação.
+  outra confirmação. Com o aceite de um convite ainda sem desfecho (resposta
+  perdida), recusar esse convite fica travado até a tentativa se resolver:
+  a repetição do aceite pode chegar depois da recusa e desfazer a última
+  intenção da pessoa.
 - **Senha trocada fora do fluxo** ("esqueci a senha" do Auth): o vínculo
   aceito por convite fica suspenso até uma prova nova. `/painel/convites`
   consulta `vinculo_espera_prova()` e, mesmo sem convite pendente, mostra

@@ -845,6 +845,23 @@ describe("Painel: /painel/convites", () => {
     expect(screen.queryByRole("button", { name: /^Recusar o convite/ })).not.toBeInTheDocument();
   });
 
+  it("aceite sem resposta: recusar o mesmo convite fica travado até a tentativa se resolver", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    // Resposta perdida na tentativa e na repetição: o aceite fica incerto.
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: false, hint: null, mensagem: "x" });
+    const recusar = vi.spyOn(lib, "recusarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
+    montar();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
+    const botao = await screen.findByRole("button", { name: /^Recusar o convite/ });
+    await waitFor(() => expect(botao).toBeDisabled());
+    expect(screen.getByText(/Resolva acima antes de recusar/)).toBeInTheDocument();
+    fireEvent.click(botao);
+    expect(screen.queryByRole("button", { name: /^Confirmar a recusa/ })).not.toBeInTheDocument();
+    expect(recusar).not.toHaveBeenCalled();
+  });
+
   it("recarregada com um aceite desta aba a caminho: trava e oferece repetir o aceite", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     vi.spyOn(lib, "aceiteNaAba").mockResolvedValue({ conviteId: "c1", academiaId: "acad-leao" });

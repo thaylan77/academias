@@ -519,8 +519,17 @@ export const ConvitesTela: React.FC<{
     setAviso({ linha: c.convite_id, tipo: "erro", texto: mensagem });
   };
 
+  // Aceite deste convite sem desfecho: ele ainda pode ser repetido (aqui ou
+  // pelo painel, ao voltar pelo histórico), e uma recusa no meio perderia a
+  // última intenção da pessoa. A recusa espera a tentativa se resolver.
+  const aceiteIncertoDe = (c: MeuConvite) => pendente?.tipo === "incerto" && pendente.conviteId === c.convite_id;
+
   const recusar = (c: MeuConvite) =>
     executar(async () => {
+      if (aceiteIncertoDe(c)) {
+        setRecusando(null);
+        return;
+      }
       const res = await recusarConvite(c.convite_id, c.papel);
       setRecusando(null);
       if (tratarSemSessao(res)) return;
@@ -833,7 +842,7 @@ export const ConvitesTela: React.FC<{
               <p className="mt-4 flex flex-wrap items-baseline gap-4 text-sm text-zinc-300">
                 Recusar o convite de {c.academia_nome}?
                 <button type="button" autoFocus className={`${acaoTexto} text-red-400 hover:text-red-300`}
-                  disabled={ocupado} aria-label={`Confirmar a recusa do convite de ${c.academia_nome}`}
+                  disabled={ocupado || aceiteIncertoDe(c)} aria-label={`Confirmar a recusa do convite de ${c.academia_nome}`}
                   onClick={() => recusar(c)}>
                   Recusar
                 </button>
@@ -847,7 +856,7 @@ export const ConvitesTela: React.FC<{
                   onClick={() => aceitar(c)}>
                   Aceitar convite
                 </Button>
-                <button type="button" className={acaoTexto} disabled={ocupado}
+                <button type="button" className={acaoTexto} disabled={ocupado || aceiteIncertoDe(c)}
                   aria-label={`Recusar o convite de ${c.academia_nome}`}
                   onClick={() => { setAviso(null); setRecusando(c.convite_id); }}>
                   Recusar
@@ -855,6 +864,9 @@ export const ConvitesTela: React.FC<{
               </div>
             )}
             {c.academia_ativa && falta && <p className="mt-2 text-xs text-zinc-500">Crie sua senha primeiro.</p>}
+            {c.academia_ativa && aceiteIncertoDe(c) && (
+              <p className="mt-2 text-xs text-zinc-500">O aceite deste convite ainda não teve resposta. Resolva acima antes de recusar.</p>
+            )}
             {c.academia_ativa && pendente?.tipo === "senha" && (
               <p className="mt-2 text-xs text-zinc-500">Atualize a sessão primeiro.</p>
             )}
