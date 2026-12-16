@@ -125,6 +125,7 @@ const MENSAGEM_DO_HINT: Record<string, string> = {
   dados_invalidos: "Confira o e-mail digitado.",
   academia_suspensa: "A assinatura desta academia está suspensa: a equipe não pode ser alterada.",
   convite_invalido: "Este convite não está mais pendente. A lista foi atualizada.",
+  convite_mudou: "Este convite mudou desde que a lista foi aberta (cancelado, aceito, recusado ou reenviado com outro papel). Confira a lista atualizada.",
   ultimo_dono: "A academia precisa de pelo menos um dono ativo. Convide outro dono antes.",
   sem_sessao: "Sua sessão terminou. Saia e entre de novo.",
 };
@@ -155,11 +156,21 @@ function hintDoPostgrest(error: { hint?: unknown } | null): string | null {
  * Convite novo ou reenvio (o mesmo e-mail e papel renova o pendente), pela
  * Edge Function convidar-membro. A resposta não diz se o e-mail saiu (C10).
  */
-export async function convidar(academiaId: string, email: string, papel: PapelEquipe): Promise<Resultado> {
+/**
+ * Convite novo, ou (com conviteId) reenvio de um convite visto na lista: o
+ * servidor confere que ele ainda está pendente com esse papel
+ * (`convite_mudou` se não).
+ */
+export async function convidar(
+  academiaId: string,
+  email: string,
+  papel: PapelEquipe,
+  conviteId?: string
+): Promise<Resultado> {
   if (!supabase) return { sucesso: false, mensagem: "O painel precisa de conexão com o servidor." };
   try {
     const { error } = await supabase.functions.invoke("convidar-membro", {
-      body: { academia_id: academiaId, email: email.trim(), papel },
+      body: { academia_id: academiaId, email: email.trim(), papel, ...(conviteId ? { convite_id: conviteId } : {}) },
     });
     if (error) return { sucesso: false, mensagem: mensagemDoHint(await hintDaFuncao(error)) };
     return { sucesso: true };

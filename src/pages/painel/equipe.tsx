@@ -357,7 +357,7 @@ export const EquipeSecao: React.FC = () => {
           <span className="flex gap-3">
             <button type="button" className={acaoTexto} disabled={ocupado}
               aria-label={`${valido ? "Reenviar o convite de" : "Convidar de novo"} ${c.email}`}
-              onClick={() => executar(linha, () => convidar(academia.academia_id, c.email, c.papel), MSG_CONVITE_CRIADO)}>
+              onClick={() => executar(linha, () => convidar(academia.academia_id, c.email, c.papel, c.id), MSG_CONVITE_CRIADO)}>
               {valido ? "Reenviar" : "Convidar de novo"}
             </button>
             <button type="button" className={acaoTexto} disabled={ocupado} aria-label={`Cancelar o convite de ${c.email}`}
