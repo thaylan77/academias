@@ -1096,6 +1096,47 @@ describe("Painel da equipe: convites", () => {
     expect(screen.getByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
   });
 
+  it("senha incerta: clique repetido em 'Tentar sair de novo' faz uma só revogação e um só envio do link", async () => {
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
+    vi.spyOn(convites, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: true, sessaoId: "s1" });
+    vi.spyOn(convites, "listarMeusConvites").mockResolvedValue([CONVITE]);
+    vi.spyOn(convites, "definirSenha").mockResolvedValue({ sucesso: false, hint: null, mensagem: "Não foi possível concluir.", operacao: "op1" });
+    vi.spyOn(convites, "senhaGravada").mockResolvedValue(null);
+    vi.spyOn(convites, "senhaResolvida").mockResolvedValue(false);
+    vi.spyOn(convites, "idDaSessao").mockResolvedValue("s1");
+    vi.spyOn(convites, "emailDaSessao").mockResolvedValue({ sucesso: true, email: "ana@a.test" });
+    let soltarSaida!: (v: boolean) => void;
+    const sair = vi
+      .spyOn(painel, "sairDoPainel")
+      .mockResolvedValueOnce(false)
+      .mockImplementationOnce(() => new Promise((r) => (soltarSaida = r)))
+      .mockResolvedValue(true);
+    let soltarLink!: (v: { sucesso: true; email: string }) => void;
+    const link = vi
+      .spyOn(convites, "enviarLinkPara")
+      .mockImplementationOnce(() => new Promise((r) => (soltarLink = r)))
+      .mockResolvedValue({ sucesso: false, hint: "limite", mensagem: "Muitos pedidos." } as never);
+    abrir("/painel/convites");
+    render(<PainelApp />);
+
+    fireEvent.change(await screen.findByLabelText("Senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.change(screen.getByLabelText("Repita a senha"), { target: { value: "senha-forte-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar senha" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Receber um link novo" }));
+
+    const botao = await screen.findByRole("button", { name: "Tentar sair de novo" });
+    fireEvent.click(botao);
+    fireEvent.click(botao);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Tentar sair de novo" })).toBeDisabled());
+    soltarSaida(true);
+    await waitFor(() => expect(link).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Tentar sair de novo" }));
+    soltarLink({ sucesso: true, email: "ana@a.test" });
+    expect(await screen.findByText(/Enviamos um link novo para ana@a.test/)).toBeInTheDocument();
+    expect(sair).toHaveBeenCalledTimes(2);
+    expect(link).toHaveBeenCalledTimes(1);
+  });
+
   it("senha incerta no painel: Conferir de novo sem prova continua travado; com a prova, abre", async () => {
     const listar = vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([A]);
     vi.spyOn(convites, "pendenciaDaSenha").mockResolvedValueOnce({ sessaoId: "s1" }).mockResolvedValue(null);

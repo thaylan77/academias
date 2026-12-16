@@ -477,7 +477,9 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   repetição recebe `session_not_found` (ou, com o token vencido, a
   renovação recebe `refresh_token_not_found`) para a sessão da tentativa:
   conta como saída feita, a sessão guardada sai se ainda for a dela e o
-  link segue. Se o link falhar depois da saída, a tela de
+  link segue. Uma saída por vez: até o fim do envio do link, os botões de
+  sair ficam desligados e um clique repetido é ignorado (uma revogação e
+  um envio). Se o link falhar depois da saída, a tela de
   login avisa e oferece reenviar para o mesmo e-mail (a resposta atrasada
   do reenvio não desfaz um login feito no meio). Sem esse aviso (página
   recarregada ou fechada), o login do painel e a tela sem sessão de

@@ -123,6 +123,9 @@ export const PainelApp: React.FC = () => {
   const sessaoAtual = useRef<string | null | undefined>(undefined);
   // Quantas vezes outra sessão entrou neste navegador (descarta a saída antiga).
   const trocasDeSessao = useRef(0);
+  // Saída em andamento (ref para a trava síncrona; estado para a tela).
+  const saidaEmCurso = useRef(false);
+  const [saidaEmAndamento, setSaidaEmAndamento] = useState(false);
   // Usuário que a tentativa do formulário está gravando agora: o SIGNED_IN
   // dele é da própria tentativa, não de outra aba.
   const publicando = useRef<string | null>(null);
@@ -328,7 +331,21 @@ export const PainelApp: React.FC = () => {
   // `aviso`: mostrado na tela de login (o link novo da senha incerta).
   // `linkPara`: depois da saída global da senha incerta, manda o link novo
   // para esse e-mail (só depois: a gravação atrasada já terminou ou é recusada).
+  // Uma saída por vez, até o fim do envio do link: um clique repetido não
+  // revoga de novo nem pede outro link (uma resposta atrasada de um segundo
+  // envio sobrescreveria a do primeiro).
   const encerrar = async (escopo: "local" | "global", aviso?: string, sessaoEsperada?: string, linkPara?: string) => {
+    if (saidaEmCurso.current) return;
+    saidaEmCurso.current = true;
+    setSaidaEmAndamento(true);
+    try {
+      await encerrarUmaVez(escopo, aviso, sessaoEsperada, linkPara);
+    } finally {
+      saidaEmCurso.current = false;
+      setSaidaEmAndamento(false);
+    }
+  };
+  const encerrarUmaVez = async (escopo: "local" | "global", aviso?: string, sessaoEsperada?: string, linkPara?: string) => {
     saindo.current = true;
     geracao.current++;
     gravacao.current = null;
@@ -654,7 +671,7 @@ export const PainelApp: React.FC = () => {
     // link (se era o caso) só vai depois dela.
     const sairDeNovo = () => (global ? encerrar("global", undefined, sessaoEsperada, linkPara) : sair());
     return (
-      <Moldura aoSair={sairDeNovo}>
+      <Moldura aoSair={saidaEmAndamento ? undefined : sairDeNovo}>
         <Alert variant="destructive" role="alert" className="max-w-lg mx-auto">
           <AlertDescription>
             Não foi possível encerrar a sessão neste aparelho, e ela pode continuar ativa. Verifique a conexão
@@ -662,7 +679,9 @@ export const PainelApp: React.FC = () => {
           </AlertDescription>
         </Alert>
         <div className="text-center mt-6">
-          <Button onClick={sairDeNovo}>Tentar sair de novo</Button>
+          <Button onClick={sairDeNovo} disabled={saidaEmAndamento}>
+            Tentar sair de novo
+          </Button>
         </div>
       </Moldura>
     );
