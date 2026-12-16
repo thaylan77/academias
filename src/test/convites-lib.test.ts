@@ -644,6 +644,20 @@ describe("convites: aceite a caminho guardado na aba (sessionStorage)", () => {
     expect(falso.rpc).not.toHaveBeenCalled();
   });
 
+  it("com marca guardada, falha ao ler a sessão sobe (não vale como nada pendente) e a marca fica", async () => {
+    sessionStorage.setItem(chave("s1", "c1"), JSON.stringify({ academiaId: "a", papel: "professor" }));
+    falso.antesDaSessao.fn = () => {
+      throw new Error("rede");
+    };
+    try {
+      await expect(aceiteNaAba()).rejects.toThrow();
+    } finally {
+      falso.antesDaSessao.fn = null;
+    }
+    expect(sessionStorage.length).toBe(1);
+    expect(await aceiteNaAba()).toEqual({ conviteId: "c1", academiaId: "a", papel: "professor" });
+  });
+
   it("marca de outra sessão nesta aba (saiu e entrou): esquecida", async () => {
     sessionStorage.setItem(chave("s0", "c1"), "a");
     expect(await aceiteNaAba()).toBeNull();

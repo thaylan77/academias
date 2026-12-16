@@ -862,6 +862,21 @@ describe("Painel: /painel/convites", () => {
     expect(recusar).not.toHaveBeenCalled();
   });
 
+  it("recarregada com marca de aceite e a sessão ilegível: fica no erro, sem oferecer recusar", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    const naAba = vi.spyOn(lib, "aceiteNaAba").mockRejectedValueOnce(new Error("rede"));
+    montar();
+
+    expect(await screen.findByText(/Não foi possível/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Recusar o convite/ })).not.toBeInTheDocument();
+
+    // A conexão volta: a próxima carga acha o aceite pendente e trava.
+    naAba.mockResolvedValue({ conviteId: "c1", academiaId: "acad-leao", papel: "professor" });
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Recusar o convite/ })).toBeDisabled());
+  });
+
   it("recarregada com um aceite desta aba a caminho: trava e oferece repetir o aceite", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     vi.spyOn(lib, "aceiteNaAba").mockResolvedValue({ conviteId: "c1", academiaId: "acad-leao" });

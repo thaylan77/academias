@@ -402,8 +402,10 @@ export async function aceiteNaAba(): Promise<{ conviteId: string; academiaId: st
     return null;
   }
   if (!chaves.length) return null;
-  const sessaoId = await idDaSessao().catch(() => undefined);
-  if (sessaoId === undefined) return null;
+  // Com marcas guardadas, uma leitura da sessão que falha não é "nada
+  // pendente": a falha sobe, e a tela fica no erro (com tentar de novo) em
+  // vez de liberar a recusa de um aceite que ainda pode ser repetido.
+  const sessaoId = await idDaSessao();
   for (const k of chaves) {
     const [sessao, conviteId] = k.slice(PREFIXO_ACEITE_NA_ABA.length).split(":");
     const marca = lerMarca(sessionStorage.getItem(k));
