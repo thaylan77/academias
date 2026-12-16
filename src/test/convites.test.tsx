@@ -893,8 +893,11 @@ describe("Painel: /painel/convites", () => {
 describe("convites: aceite confirmado depois de uma resposta perdida", () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it("repetição sem conseguir ler a sessão: continua incerta (a marca e a trava da recusa ficam)", async () => {
-    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: false, hint: "sessao_ilegivel", mensagem: "x" });
+  it("repetição sem conseguir ler a sessão ou gravar a marca: continua incerta (a marca e a trava da recusa ficam)", async () => {
+    vi.spyOn(lib, "aceitarConvite")
+      .mockResolvedValueOnce({ sucesso: false, hint: "sessao_ilegivel", mensagem: "x" })
+      .mockResolvedValueOnce({ sucesso: false, hint: "sem_armazenamento", mensagem: "x" });
+    expect(await retomarAceite("c1", "a")).toBeNull();
     expect(await retomarAceite("c1", "a")).toBeNull();
   });
 

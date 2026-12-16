@@ -97,9 +97,10 @@ export type RenovacaoQueFalta = { academiaId?: string; conviteId?: string; incer
 export async function retomarAceite(conviteId: string, academiaId: string, papel?: string): Promise<Resultado | null> {
   const res = await aceitarConvite(conviteId, academiaId, papel);
   if (res.sucesso) return res;
-  // Sem resposta, ou sem conseguir ler a sessão para repetir: a tentativa
+  // Sem resposta, ou sem conseguir ler a sessão ou gravar a marca para
+  // repetir: a tentativa
   // anterior continua sem desfecho (e a marca dela, guardada).
-  if (res.hint === null || res.hint === "sessao_ilegivel") return null;
+  if (res.hint === null || res.hint === "sessao_ilegivel" || res.hint === "sem_armazenamento") return null;
   return decidirRecusaDoAceite(conviteId, academiaId, res);
 }
 

@@ -368,11 +368,13 @@ const chaveDoAceite = (sessaoId: string, conviteId: string) => `${PREFIXO_ACEITE
 // aberta e na marca da aba para depois de recarregar.
 const papelDoAceite = new Map<string, string>();
 
-function marcarAceite(sessaoId: string, conviteId: string, academiaId: string, papel: string) {
+/** Grava a marca; false se o navegador recusou (sem armazenamento, cota cheia). */
+function marcarAceite(sessaoId: string, conviteId: string, academiaId: string, papel: string): boolean {
   try {
     sessionStorage.setItem(chaveDoAceite(sessaoId, conviteId), JSON.stringify({ academiaId, papel }));
+    return true;
   } catch {
-    /* sem armazenamento: vale só a tela aberta */
+    return false;
   }
 }
 
@@ -834,6 +836,8 @@ export async function pedirLinkDeAcesso(email: string): Promise<{ sucesso: true 
   }
 }
 
+const MSG_SEM_ARMAZENAMENTO =
+  "O navegador não deixou guardar o andamento do aceite, e ele não foi enviado. Saia do modo privado ou libere espaço no navegador e tente de novo.";
 const MSG_SESSAO_ILEGIVEL = "Não foi possível conferir a sua sessão, e o aceite não foi enviado. Verifique a conexão e tente de novo.";
 
 /** Recusas do aceite que não dizem se um aceite anterior deste convite gravou. */
@@ -861,7 +865,11 @@ export async function aceitarConvite(conviteId: string, academiaId: string, pape
     return { sucesso: false, mensagem: MSG_SESSAO_ILEGIVEL, hint: "sessao_ilegivel" };
   }
   if (!sessaoId) return falha("sem_sessao");
-  marcarAceite(sessaoId, conviteId, academiaId, papelVisto);
+  // Sem a marca gravada, uma recarga com o aceite a caminho não o acharia (e
+  // a recusa ficaria liberada): o aceite também não sai.
+  if (!marcarAceite(sessaoId, conviteId, academiaId, papelVisto)) {
+    return { sucesso: false, mensagem: MSG_SEM_ARMAZENAMENTO, hint: "sem_armazenamento" };
+  }
   try {
     const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId, p_papel_esperado: papelVisto });
     if (error) {

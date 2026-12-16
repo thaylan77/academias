@@ -652,6 +652,18 @@ describe("convites: aceite a caminho guardado na aba (sessionStorage)", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("navegador recusa gravar a marca (cota cheia): o aceite não sai", async () => {
+    const gravar = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("cheio", "QuotaExceededError");
+    });
+    try {
+      expect(await aceitarConvite("c9", "a", "professor")).toMatchObject({ sucesso: false, hint: "sem_armazenamento" });
+    } finally {
+      gravar.mockRestore();
+    }
+    expect(falso.rpc).not.toHaveBeenCalled();
+  });
+
   it("sem papel conhecido, não repete o aceite às cegas", async () => {
     expect(await aceitarConvite("c-sem-papel", "a")).toMatchObject({ sucesso: false, hint: "convite_mudou" });
     expect(falso.rpc).not.toHaveBeenCalled();
