@@ -553,6 +553,16 @@ Implementado na issue #102:
   como falha passageira. Reenviar e "Convidar de novo"
   chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
   pendente).
+  Trocar o papel, desativar e reativar só valem sobre o vínculo como a tela
+  o mostrava: o update filtra também pelo papel e pelo estado vistos. Se
+  outra sessão mudou o vínculo antes, nada é gravado, a tela avisa e
+  recarrega o quadro. Vínculo sem e-mail confirmado (anterior ao convite)
+  aparece como "sem e-mail confirmado (conta xxxxxx)", com os seis
+  primeiros caracteres do id da conta, para distinguir dois vínculos
+  iguais, também nas confirmações. Esse vínculo não sobe a dono nem a admin
+  pela troca de papel, e o dono ou admin inativo sem e-mail não é
+  reativado por aqui: a tela orienta convidar pelo e-mail, que confirma
+  quem é a pessoa.
 - **Senha trocada fora do fluxo** ("esqueci a senha" do Auth): o vínculo
   aceito por convite fica suspenso até uma prova nova. `/painel/convites`
   consulta `vinculo_espera_prova()` e, mesmo sem convite pendente, mostra

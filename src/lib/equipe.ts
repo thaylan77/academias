@@ -180,12 +180,16 @@ export async function cancelarConvite(conviteId: string): Promise<Resultado> {
 }
 
 const MSG_SEM_LINHA =
-  "Não foi possível alterar: o membro não está mais nesta academia, ou seu papel (ou a assinatura da academia) não permite.";
+  "Não foi possível alterar: o membro mudou desde que a lista foi aberta, saiu desta academia, ou seu papel (ou a assinatura da academia) não permite. Confira a lista atualizada e tente de novo.";
+
+/** Papel e estado que a tela mostrava: a alteração só vale se o vínculo ainda estiver assim. */
+export type VinculoVisto = { papel: string; ativo: boolean };
 
 async function alterarMembro(
   academiaId: string,
   userId: string,
-  mudanca: { papel: PapelEquipe } | { ativo: boolean }
+  mudanca: { papel: PapelEquipe } | { ativo: boolean },
+  visto: VinculoVisto
 ): Promise<Resultado> {
   if (!supabase) return { sucesso: false, mensagem: "O painel precisa de conexão com o servidor." };
   let resposta;
@@ -195,6 +199,10 @@ async function alterarMembro(
       .update(mudanca)
       .eq("academia_id", academiaId)
       .eq("user_id", userId)
+      // Mudança concorrente (outro dono trocou o papel ou reativou antes):
+      // nenhuma linha casa e nada é gravado.
+      .eq("papel", visto.papel)
+      .eq("ativo", visto.ativo)
       .select("user_id")
       .maybeSingle();
   } catch {
@@ -212,10 +220,10 @@ async function alterarMembro(
   return { sucesso: true };
 }
 
-export function trocarPapel(academiaId: string, userId: string, papel: PapelEquipe): Promise<Resultado> {
-  return alterarMembro(academiaId, userId, { papel });
+export function trocarPapel(academiaId: string, userId: string, papel: PapelEquipe, visto: VinculoVisto): Promise<Resultado> {
+  return alterarMembro(academiaId, userId, { papel }, visto);
 }
 
-export function definirAtivo(academiaId: string, userId: string, ativo: boolean): Promise<Resultado> {
-  return alterarMembro(academiaId, userId, { ativo });
+export function definirAtivo(academiaId: string, userId: string, ativo: boolean, visto: VinculoVisto): Promise<Resultado> {
+  return alterarMembro(academiaId, userId, { ativo }, visto);
 }

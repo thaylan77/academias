@@ -141,7 +141,7 @@ describe("Painel: equipe", () => {
     fireEvent.click(salvar);
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Papel trocado para Administração."));
-    expect(trocar).toHaveBeenCalledWith("acad-a", "u-prof", "admin");
+    expect(trocar).toHaveBeenCalledWith("acad-a", "u-prof", "admin", { papel: "professor", ativo: true });
   });
 
   it("dono rebaixado a admin durante uma troca recusada: o formulário perde a opção dono e não reenvia", async () => {
@@ -186,7 +186,32 @@ describe("Painel: equipe", () => {
     fireEvent.click(within(dono).getByRole("button", { name: /^Confirmar: desativar/ }));
 
     await waitFor(() => expect(within(dono).getByRole("alert")).toHaveTextContent("pelo menos um dono ativo"));
-    expect(desativar).toHaveBeenCalledWith("acad-a", "u-dono", false);
+    expect(desativar).toHaveBeenCalledWith("acad-a", "u-dono", false, { papel: "dono", ativo: true });
+  });
+
+  it("vínculos sem e-mail: código da conta distingue os dois e nenhum sobe a dono ou admin por aqui", async () => {
+    vi.spyOn(lib, "listarEquipe").mockResolvedValue([
+      ...MEMBROS,
+      { user_id: "abc12300-0000-0000-0000-000000000000", email: null, papel: "professor", ativo: true },
+      { user_id: "def45600-0000-0000-0000-000000000000", email: null, papel: "professor", ativo: true },
+      { user_id: "fff99900-0000-0000-0000-000000000000", email: null, papel: "admin", ativo: false },
+    ]);
+    montar("dono");
+
+    const prof = await grupo("Professores");
+    expect(prof).toHaveTextContent("conta abc123");
+    expect(prof).toHaveTextContent("conta def456");
+    const trocas = within(prof).getAllByRole("button", { name: /^Trocar o papel/ });
+    fireEvent.click(trocas.find((b) => b.getAttribute("aria-label")?.includes("abc123"))!);
+    const opcoes = within(screen.getByRole("combobox", { name: /^Novo papel/ }))
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+    expect(opcoes).not.toContain("Dono");
+    expect(opcoes).not.toContain("Administração");
+
+    const fora = await grupo("Fora da equipe");
+    expect(within(fora).queryByRole("button", { name: /Reativar .*fff999/ })).not.toBeInTheDocument();
+    expect(fora).toHaveTextContent("convide pelo e-mail");
   });
 
   it("falha ao carregar mostra o erro e deixa tentar de novo", async () => {

@@ -277,15 +277,15 @@ export const EquipeSecao: React.FC = () => {
       </p>
     ) : null;
 
-  const email = (m: { email: string | null }) =>
-    m.email ?? <span className="italic text-zinc-500">sem e-mail confirmado</span>;
+  const email = (m: { email: string | null; user_id: string }) =>
+    m.email ?? <span className="italic text-zinc-500">{semEmail(m.user_id)}</span>;
 
   const linhaMembro = (m: Membro) => {
     const linha = `membro:${m.user_id}`;
     const ehEu = m.user_id === dados.eu;
     const editando = aberta?.tipo === "papel" && aberta.userId === m.user_id;
     const confirmando = aberta?.tipo === "desativar" && aberta.userId === m.user_id;
-    const alvo = m.email ?? "membro sem e-mail confirmado";
+    const alvo = m.email ?? semEmail(m.user_id);
     // Controle aberto só vale enquanto o papel ainda pode agir sobre o membro.
     const podeAqui = pode(m.papel);
     return (
@@ -313,11 +313,13 @@ export const EquipeSecao: React.FC = () => {
             key={`${m.papel}:${papelAtual}`}
             alvo={alvo}
             atual={m.papel as PapelEquipe}
-            opcoes={papeisQueAtribui(papelAtual)}
+            // Sem e-mail confirmado, ninguém sabe ao certo quem é: não sobe
+            // para dono nem admin por aqui (só pelo convite).
+            opcoes={opcoesDeTroca(papelAtual, m)}
             ocupado={ocupado}
             aoVoltar={() => setAberta(null)}
             aoSalvar={(papel) =>
-              executar(linha, () => trocarPapel(academia.academia_id, m.user_id, papel), `Papel trocado para ${ROTULO_PAPEL[papel]}.`, ehEu)
+              executar(linha, () => trocarPapel(academia.academia_id, m.user_id, papel, { papel: m.papel, ativo: m.ativo }), `Papel trocado para ${ROTULO_PAPEL[papel]}.`, ehEu)
             }
           />
         )}
@@ -326,7 +328,7 @@ export const EquipeSecao: React.FC = () => {
             {ehEu ? "Tirar você mesmo da equipe?" : "Tirar da equipe?"}
             <button type="button" autoFocus className={`${acaoTexto} text-red-400 hover:text-red-300`} disabled={ocupado}
               aria-label={`Confirmar: desativar ${alvo}`}
-              onClick={() => executar(linha, () => definirAtivo(academia.academia_id, m.user_id, false), "Membro desativado.", ehEu)}>
+              onClick={() => executar(linha, () => definirAtivo(academia.academia_id, m.user_id, false, { papel: m.papel, ativo: m.ativo }), "Membro desativado.", ehEu)}>
               Desativar
             </button>
             <button type="button" className={acaoTexto} disabled={ocupado} onClick={() => setAberta(null)}>
@@ -441,10 +443,13 @@ export const EquipeSecao: React.FC = () => {
                 <span className="text-sm text-zinc-400 break-all">
                   {email(m)} <span className="text-xs text-zinc-500">{PAPEL_NA_FRASE[m.papel as PapelEquipe]}, inativo</span>
                 </span>
-                {pode(m.papel) && (
+                {pode(m.papel) && !m.email && PAPEIS_DE_PODER.includes(m.papel as PapelEquipe) && (
+                  <span className="text-xs text-zinc-500">Sem e-mail confirmado: para voltar como {ROTULO_PAPEL[m.papel as PapelEquipe]}, convide pelo e-mail.</span>
+                )}
+                {pode(m.papel) && (m.email || !PAPEIS_DE_PODER.includes(m.papel as PapelEquipe)) && (
                   <button type="button" className={acaoTexto} disabled={ocupado}
-                    aria-label={`Reativar ${m.email ?? "membro sem e-mail confirmado"}`}
-                    onClick={() => executar(linha, () => definirAtivo(academia.academia_id, m.user_id, true), "Membro reativado.", m.user_id === dados.eu)}>
+                    aria-label={`Reativar ${m.email ?? semEmail(m.user_id)}`}
+                    onClick={() => executar(linha, () => definirAtivo(academia.academia_id, m.user_id, true, { papel: m.papel, ativo: m.ativo }), "Membro reativado.", m.user_id === dados.eu)}>
                     Reativar
                   </button>
                 )}
@@ -468,6 +473,21 @@ const Grupo: React.FC<{ titulo: string; children: React.ReactNode }> = ({ titulo
     </section>
   );
 };
+
+// Vínculo anterior ao convite: a RPC não mostra o e-mail. Um código curto da
+// conta distingue dois vínculos iguais sem revelar o e-mail.
+function semEmail(userId: string): string {
+  return `sem e-mail confirmado (conta ${userId.replace(/-/g, "").slice(0, 6)})`;
+}
+
+const PAPEIS_DE_PODER: PapelEquipe[] = ["dono", "admin"];
+
+function opcoesDeTroca(papelAtual: Parameters<typeof papeisQueAtribui>[0], m: Membro): PapelEquipe[] {
+  const todas = papeisQueAtribui(papelAtual);
+  if (m.email) return todas;
+  // Mantém o papel atual na lista (o select mostra o valor de hoje).
+  return todas.filter((p) => !PAPEIS_DE_PODER.includes(p) || p === m.papel);
+}
 
 const TrocaDePapel: React.FC<{
   alvo: string;
