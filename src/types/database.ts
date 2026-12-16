@@ -757,6 +757,9 @@ isOneToOne: false
 "recusar_convite":
 { Args: { "p_convite_id": string }; Returns: undefined
                            },
+"reenviar_convite_interna":
+{ Args: { "p_academia_id": string,"p_convite_id": string,"p_iat"?: number,"p_papel_esperado": string,"p_sessao"?: string,"p_user_id": string }; Returns: Json
+                           },
 "registrar_emissao_interna":
 { Args: { "p_cobranca_id": string,"p_gateway_conta_id": string,"p_gateway_id": string,"p_link_pagamento": string,"p_tentativa": string }; Returns: undefined
                            },
