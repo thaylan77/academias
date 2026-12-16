@@ -592,6 +592,8 @@ isOneToOne: false
                            },
 "cancelar_convite":
 { Args: { "p_convite_id": string }; Returns: undefined
+                           } |
+{ Args: { "p_convite_id": string,"p_papel_esperado": string }; Returns: undefined
                            },
 "checkin_aulas_abertas":
 { Args: { "p_academia_id": string }; Returns: {
@@ -758,6 +760,8 @@ isOneToOne: false
                            },
 "recusar_convite":
 { Args: { "p_convite_id": string }; Returns: undefined
+                           } |
+{ Args: { "p_convite_id": string,"p_papel_esperado": string }; Returns: undefined
                            },
 "reenviar_convite_interna":
 { Args: { "p_academia_id": string,"p_convite_id": string,"p_iat"?: number,"p_papel_esperado": string,"p_sessao"?: string,"p_user_id": string }; Returns: Json
