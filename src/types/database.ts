@@ -560,6 +560,8 @@ isOneToOne: false
                            },
 "aceitar_convite":
 { Args: { "p_convite_id": string }; Returns: string
+                           } |
+{ Args: { "p_convite_id": string,"p_papel_esperado": string }; Returns: string
                            },
 "aluno_sem_dados_pessoais":
 { Args: { "p_aluno": Database["public"]['Tables']["alunos"]['Row'] }; Returns: boolean
@@ -590,6 +592,8 @@ isOneToOne: false
                            },
 "cancelar_convite":
 { Args: { "p_convite_id": string }; Returns: undefined
+                           } |
+{ Args: { "p_convite_id": string,"p_papel_esperado": string }; Returns: undefined
                            },
 "checkin_aulas_abertas":
 { Args: { "p_academia_id": string }; Returns: {
@@ -656,6 +660,11 @@ isOneToOne: false
 "convite_papel_ativo_sessao":
 { Args: { "p_academia_id": string }; Returns: string
                            },
+"convites_pendentes_da_academia":
+{ Args: { "p_academia_id": string }; Returns: {
+              "de_quem_pode": boolean,"email": string,"expira_em": string,"id": string,"papel": string
+            }[]
+                           },
 "criar_academia":
 { Args: { "p_nome": string,"p_slug": string }; Returns: string
                            },
@@ -666,7 +675,7 @@ isOneToOne: false
 { Args: { "p_academia_id": string,"p_dados": Json }; Returns: string
                            },
 "definir_senha_comprovada_interna":
-{ Args: { "p_aal"?: string,"p_senha": string,"p_sessao": string,"p_user_id": string }; Returns: undefined
+{ Args: { "p_aal"?: string,"p_operacao"?: string,"p_senha": string,"p_sessao": string,"p_user_id": string }; Returns: undefined
                            },
 "destrancar_matricula":
 { Args: { "p_matricula_id": string }; Returns: undefined
@@ -730,9 +739,17 @@ isOneToOne: false
 "membros_reconfere_autor":
 { Args: { "p_academia_id": string,"p_papel_antes": string,"p_papel_depois": string }; Returns: undefined
                            },
+"meu_convite_aceito":
+{ Args: { "p_convite_id": string }; Returns: boolean
+                           },
 "meus_convites":
 { Args: Record<PropertyKey, never>; Returns: {
-              "academia_id": string,"academia_nome": string,"convite_id": string,"expira_em": string,"papel": string
+              "academia_ativa": boolean,"academia_id": string,"academia_nome": string,"convite_id": string,"expira_em": string,"papel": string
+            }[]
+                           },
+"minha_prova_de_senha":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "operacao": string,"sessao": string,"valida": boolean
             }[]
                            },
 "neutralizar_conta_nao_confirmada_interna":
@@ -743,6 +760,11 @@ isOneToOne: false
                            },
 "recusar_convite":
 { Args: { "p_convite_id": string }; Returns: undefined
+                           } |
+{ Args: { "p_convite_id": string,"p_papel_esperado": string }; Returns: undefined
+                           },
+"reenviar_convite_interna":
+{ Args: { "p_academia_id": string,"p_convite_id": string,"p_iat"?: number,"p_papel_esperado": string,"p_sessao"?: string,"p_user_id": string }; Returns: Json
                            },
 "registrar_emissao_interna":
 { Args: { "p_cobranca_id": string,"p_gateway_conta_id": string,"p_gateway_id": string,"p_link_pagamento": string,"p_tentativa": string }; Returns: undefined
@@ -765,6 +787,9 @@ isOneToOne: false
 "sessao_elegivel":
 { Args: { "p_iat": number,"p_sessao": string,"p_sessao_aceite": string,"p_user_id": string,"p_vale": string }; Returns: boolean
                            },
+"sessao_precisa_renovar":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
 "sessao_valida":
 { Args: { "p_sessao": string,"p_user_id": string }; Returns: boolean
                            },
@@ -782,6 +807,9 @@ isOneToOne: false
                            },
 "vincular_meu_cadastro_aluno":
 { Args: Record<PropertyKey, never>; Returns: number
+                           },
+"vinculo_espera_prova":
+{ Args: Record<PropertyKey, never>; Returns: boolean
                            }
           }
           Enums: {

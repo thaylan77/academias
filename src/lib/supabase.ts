@@ -12,6 +12,7 @@ import {
 import { ACADEMIA_DEMO_A, ACADEMIA_DEMO_B } from "./mock-data";
 import { mapearErroRpc } from "./rpc-errors";
 import { lerAcademiaPublica, lerTokenCheckin, lerTurmasAbertasTotem } from "./leitura-rpc";
+import { vigiarSaidaEntreAbas } from "./saida-entre-abas";
 
 const supabaseUrl = import.meta.env?.VITE_SUPABASE_URL || "";
 const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || "";
@@ -19,6 +20,27 @@ const supabaseAnonKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || "";
 // Status com que o Auth recusa a renovação por um motivo passageiro (tempo
 // esgotado, limite de requisições).
 const STATUS_PASSAGEIROS_NA_RENOVACAO = new Set([408, 429]);
+
+// Prazo do pedido de renovação ao Auth: pendurado, é abortado no transporte
+// (o auth-js trata como queda de rede, mantém a sessão e solta a trava dele).
+export const PRAZO_DA_RENOVACAO_MS = 15_000;
+// Prazo de qualquer outro pedido do cliente (PostgREST, RPC, Edge Functions,
+// Auth): pendurado, é abortado e chega como falha de rede, que cada fluxo já
+// trata (gravação com resposta perdida conferida depois pelo banco).
+export const PRAZO_DO_PEDIDO_MS = 30_000;
+
+function sinalComPrazo(original: AbortSignal | null | undefined, ms: number): AbortSignal {
+  const controle = new AbortController();
+  const relogio = setTimeout(() => controle.abort(new DOMException("prazo", "TimeoutError")), ms);
+  const repassar = () => {
+    clearTimeout(relogio);
+    controle.abort(original?.reason);
+  };
+  if (original?.aborted) repassar();
+  else original?.addEventListener("abort", repassar, { once: true });
+  controle.signal.addEventListener("abort", () => clearTimeout(relogio), { once: true });
+  return controle.signal;
+}
 
 function ehPedidoDeRenovacao(input: RequestInfo | URL): boolean {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -34,14 +56,20 @@ function ehPedidoDeRenovacao(input: RequestInfo | URL): boolean {
  * e o totem ficaria sem credencial para se recuperar sozinho. Aqui essas
  * respostas da renovação viram 503, que a biblioteca trata como passageiro:
  * mantém a sessão e tenta de novo. Vale para a renovação pedida pelo app e
- * para a automática da biblioteca. Nenhum outro pedido é alterado.
+ * para a automática da biblioteca. Todo pedido tem prazo no transporte
+ * (PRAZO_DA_RENOVACAO_MS para a renovação, PRAZO_DO_PEDIDO_MS para os
+ * outros): pendurado, é abortado. Fora isso, nenhum outro pedido é alterado.
  */
 export async function fetchQuePreservaSessao(
   input: RequestInfo | URL,
   init?: RequestInit
 ): Promise<Response> {
-  const resposta = await fetch(input, init);
-  if (STATUS_PASSAGEIROS_NA_RENOVACAO.has(resposta.status) && ehPedidoDeRenovacao(input)) {
+  const renovacao = ehPedidoDeRenovacao(input);
+  const resposta = await fetch(input, {
+    ...init,
+    signal: sinalComPrazo(init?.signal, renovacao ? PRAZO_DA_RENOVACAO_MS : PRAZO_DO_PEDIDO_MS),
+  });
+  if (STATUS_PASSAGEIROS_NA_RENOVACAO.has(resposta.status) && renovacao) {
     return new Response(await resposta.text(), {
       status: 503,
       statusText: "Service Unavailable",
@@ -56,6 +84,13 @@ export const supabase = (supabaseUrl && supabaseAnonKey)
       global: { fetch: fetchQuePreservaSessao },
     })
   : null;
+
+// Saída feita em outra aba apagando a sessão guardada (saída global da senha
+// incerta): a aba que usava essa sessão recarrega (saida-entre-abas.ts).
+if (supabase && typeof window !== "undefined") {
+  const chave = (supabase.auth as unknown as { storageKey?: string }).storageKey;
+  if (chave) vigiarSaidaEntreAbas(supabase, chave);
+}
 
 /**
  * Cliente sem sessão guardada, sem renovação automática e sem aviso entre

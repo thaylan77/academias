@@ -205,6 +205,7 @@ membro, nem o contrário.
 | `ja_membro` | `criar_convite_interna`, `aceitar_convite` | o e-mail já é membro ativo da equipe nesta academia |
 | `convite_invalido` | `cancelar_convite`, `aceitar_convite`, `recusar_convite` | inexistente, de outra academia, não pendente, vencido (no aceite), de outro e-mail, ou de quem perdeu o acesso |
 | `convite_reenvio_cedo` | `criar_convite_interna` | menos de 60 segundos desde o último envio |
+| `convite_mudou` | `reenviar_convite_interna`, e `aceitar_convite`, `recusar_convite` e `cancelar_convite` com `papel_esperado` | o convite reenviado pela lista não está mais pendente, é de outra academia ou mudou de papel (HTTP 409 na `convidar-membro`); no aceite, o papel do convite não é o que a tela mostrou |
 | `limite_convites` | `criar_convite_interna` | 30 convites novos na academia nas últimas 24 horas |
 | `senha_pendente` | `aceitar_convite` | conta criada ou protegida pelo convite e ainda sem senha definida |
 | `ultimo_dono` | gatilho de `membros_academia` | a alteração deixaria a academia sem dono ativo |
@@ -386,6 +387,110 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   transação própria (`registrar_tentativa_senha_interna`): no máximo 5 por
   conta em 15 minutos; a partir daí, 429 `limite_tentativas`.
   Sucesso: `{ ok: true }`, e o front renova a sessão.
+  Cada envio leva uma operação (uuid gerado pelo front), gravada com a
+  prova (`app_metadata.senha_operacao`). Uma prova da mesma sessão que
+  ainda vale (a senha atual é a comprovada) não é substituída: outra
+  operação (outra aba, com outra senha), uma chamada sem operação (versão
+  anterior da função) ou a mesma operação com outra senha recebem
+  `senha_ja_definida`, sem gravar. A senha atual repetida (inclusive a
+  repetição idêntica da mesma operação) continua `senha_repetida`.
+  A senha vai só pela sessão que abriu a tela: o front lê o token e o
+  `session_id` juntos, envia com esse token e, se o login mudou em outra
+  aba, não envia (a tela pede para recarregar).
+  Resposta perdida (sem código): o front pergunta ao banco
+  (`minha_prova_de_senha`) se a prova da sessão do token vale (é desta
+  sessão, a senha atual é a comprovada e `definir_senha` saiu), de qual
+  operação ela é e qual sessão o banco leu. O `app_metadata` sozinho não
+  basta: uma troca de senha fora do fluxo invalida a prova sem limpá-lo.
+  Sessão lida diferente da do envio (login trocado em outra aba): a tela
+  pede para recarregar, sem dar a senha por salva nem apagar a marca.
+  Prova desta operação: a senha está salva. Prova de outra operação: outra
+  aba criou a senha, e esta tentativa não grava mais (a tela avisa, como
+  em `senha_ja_definida`). Sem prova, a tentativa pode ainda chegar ao
+  banco, então a sessão não grava outra senha, nem depois de recarregar a
+  página: a marca fica no navegador, numa chave por `session_id` e
+  operação, gravada antes do envio (abas da mesma sessão e a resposta
+  atrasada de uma sessão antiga só mexem na própria chave). A leitura
+  decide só pelas chaves da sessão atual e não apaga as de outra sessão, a
+  não ser depois de 24 horas. A marca sai com a resposta definitiva
+  (sucesso, ou recusa que garante que nada foi gravado); com uma prova da
+  sessão valendo, saem todas as da sessão (o banco recusa as outras
+  operações enquanto ela vale). `erro_interno` (a função pode ter perdido a resposta do
+  banco) e código desconhecido contam como resposta perdida.
+  O aceite enviado e ainda sem desfecho fica no `sessionStorage` da aba
+  (chave por sessão e convite): sobrevive à recarga, mas cada aba tem o
+  seu, e nenhuma apaga o de outra. Sai com a resposta definitiva (sucesso,
+  recusa, ou `meu_convite_aceito` depois de `convite_invalido` e
+  `ja_membro`). Na carga, o painel e a tela repetem o aceite dessa marca
+  antes de seguir (a repetição espera a tentativa em andamento).
+  A renovação que falta depois de uma gravação o painel descobre pelo
+  banco: antes de listar as academias, pergunta `sessao_precisa_renovar`
+  (algum vínculo de equipe ativo só não vale para o token por ser de antes
+  do marco) e, se sim, renova e pergunta de novo, até 2 renovações
+  (`renovarSeFaltar`). Vínculo que esta sessão não pode ativar (aceito
+  numa sessão mais nova, prova de senha invalidada), desativado ou
+  removido o banco não conta. Se o banco ainda pede renovação depois
+  disso, ou não responde (sem conexão), o painel pede para atualizar a
+  sessão antes de abrir: não abre com a lista incompleta.
+  Senha gravada nesta sessão (resposta, ou prova achada depois) deixa no
+  navegador a marca de renovação pendente da sessão, que só sai com uma
+  renovação que dê certo. Na carga, essa marca faz renovar antes da
+  pergunta ao banco, mesmo sem vínculo aceito por convite (por exemplo, o
+  dono por onboarding no primeiro convite); sem renovar, o painel pede
+  para atualizar a sessão.
+  Login trocado em outra aba: a tela de convites guarda a sessão com que
+  carregou e trava assim que a sessão do navegador muda (saída, ou outro
+  login em qualquer aba; a renovação do token não conta), com "Continuar
+  com o login atual", que recarrega a página. A trava é definitiva: nenhuma
+  ação da sessão anterior começa, e a resposta de uma que estava em
+  andamento (aceite, recusa, senha, link) não muda a tela, não recarrega a
+  lista nem avisa o painel. O painel também trata outra sessão do mesmo
+  login como troca: recarrega pela sessão nova.
+  A saída global da senha incerta apaga a sessão guardada sem o signOut
+  local do SDK: as outras abas (painel, portal) ouvem a remoção pelo evento
+  `storage` e, se a sessão removida for a delas, recarregam e caem no
+  login (`saida-entre-abas.ts`); uma sessão nova de outra aba não é tocada.
+  O link novo e a saída global da senha incerta (inclusive o Sair do
+  cabeçalho, no painel e em `/painel/convites`, onde a tela diz ao
+  cabeçalho qual Sair vale: local, global pela sessão da tentativa, ou
+  nenhum, com a senha a caminho ou sem saber a sessão; antes de a tela
+  conferir a senha, vale a pendência que a carga do painel achou)
+  vão presos à sessão da tentativa, guardada junto com o aviso (na tela de
+  convites e no painel; na recarga, a da mesma leitura que achou a
+  pendência). Sem saber a sessão, nada sai: o aviso pede para recarregar.
+  Se outra sessão assume o painel durante a saída, a conclusão da saída
+  antiga é descartada (não navega nem derruba a carga nova):
+  o link só sai para o e-mail dela, e a revogação usa o token dela
+  (`auth.admin.signOut(token, "global")`), nunca o que o navegador tiver
+  na hora; com o login já trocado, nada é revogado. Depois da revogação, a
+  sessão guardada no navegador só é apagada se ainda for a da tentativa,
+  numa leitura e remoção síncronas (sem o `signOut` local do SDK, que
+  leria a sessão corrente): um login gravado por outra aba no meio fica.
+  Na senha incerta, a tela oferece conferir de novo (consulta a prova, sem
+  reenviar a senha; só a prova no banco libera) e pedir um link novo (link
+  mágico para `/painel/convites`, sem criar conta, porque o do convite é
+  de uso único). O link novo vem **depois** da saída de todos os aparelhos
+  pela sessão da tentativa (o e-mail é lido antes): como a função exige a
+  sessão viva com trava, a tentativa atrasada termina antes da saída ou é
+  recusada, e não apaga o token de uso único do link novo (a gravação da
+  senha apaga os da conta). Se a saída revogou e a resposta se perdeu, a
+  repetição recebe `session_not_found` (ou, com o token vencido, a
+  renovação recebe `refresh_token_not_found`) para a sessão da tentativa:
+  conta como saída feita, a sessão guardada sai se ainda for a dela e o
+  link segue. Uma saída por vez: até o fim do envio do link, os botões de
+  sair ficam desligados e um clique repetido é ignorado (uma revogação e
+  um envio). A trava é da sessão que começou a saída: se outra sessão
+  assume o painel no meio, o Sair dela funciona na hora, e a conclusão da
+  saída antiga não libera a trava da nova. Se o link falhar depois da saída, a tela de
+  login avisa e oferece reenviar para o mesmo e-mail (a resposta atrasada
+  do reenvio não desfaz um login feito no meio). Sem esse aviso (página
+  recarregada ou fechada), o login do painel e a tela sem sessão de
+  `/painel/convites` oferecem "Receber um link de acesso": o e-mail
+  digitado recebe um link para `/painel/convites`, sem criar conta, e a
+  resposta é a mesma com ou sem conta para o endereço (a recusa
+  `otp_disabled` do Auth, endereço sem conta, conta como enviado; o limite de
+  envios e qualquer outra recusa ou falha aparecem,
+  para tentar de novo).
 
 **Dependência de ambiente:** o SMTP padrão do Supabase só entrega para os
 e-mails da equipe do projeto e tem limite baixo por hora. Para convidar
@@ -437,6 +542,86 @@ manualmente, pelo SQL do projeto.
 
 `convites` precisa entrar na lista de segmentos que o painel reconhece. Não
 é slug de academia, porque fica dentro de `/painel`.
+
+Implementado na issue #102:
+
+- **Equipe** é um quadro agrupado por papel (Dono, Administração,
+  Professores, Recepção, Totem quando houver, e Fora da equipe para
+  inativos e convites vencidos ou sem efeito). O convite pendente aparece no
+  grupo do papel dele. "+ Convidar <papel>" fica no fim de cada grupo e abre
+  o e-mail na própria linha. O totem aparece só para consulta. Academia
+  suspensa mostra o quadro sem nenhuma ação. O papel e a assinatura que
+  decidem as ações são relidos do servidor a cada carga do quadro (ao
+  entrar e depois de cada ação, inclusive recusada), não os do contexto do
+  painel. Falha passageira na releitura: o quadro fica só para leitura.
+  Recusa `sem_permissao` do servidor, ou vínculo que não lê mais a equipe
+  (ausente, ou papel fora de dono e admin): nenhum dado da equipe fica na
+  tela, só o aviso e "Recarregar o painel". As leituras são avaliadas uma a
+  uma: a perda de acesso confirmada por qualquer uma vence a falha
+  passageira de outra e vale assim que chega, sem esperar as demais
+  (respostas tardias são descartadas). Leitura sem resposta em 15 s conta
+  como falha passageira. Reenviar e "Convidar de novo"
+  chamam a `convidar-membro` com o mesmo e-mail e papel (C9 renova o
+  pendente) e com o `convite_id` visto: a função usa
+  `reenviar_convite_interna`, que confere, sob as travas, que o convite
+  ainda está pendente com o mesmo papel. Se outra sessão o cancelou ou o
+  reenviou com outro papel, nada é enviado (`convite_mudou`), a tela avisa
+  e recarrega a lista. Uma tela antiga não recria um convite de dono.
+  Trocar o papel, desativar e reativar só valem sobre o vínculo como a tela
+  o mostrava: o update filtra também pelo papel e pelo estado vistos. Se
+  outra sessão mudou o vínculo antes, nada é gravado, a tela avisa e
+  recarrega o quadro. Vínculo sem e-mail confirmado (anterior ao convite)
+  aparece como "sem e-mail confirmado (conta xxxxxx)", com os seis
+  primeiros caracteres do id da conta, para distinguir dois vínculos
+  iguais, também nas confirmações. Esse vínculo não sobe a dono nem a admin
+  pela troca de papel, e o dono ou admin inativo sem e-mail não é
+  reativado por aqui: a tela orienta convidar pelo e-mail, que confirma
+  quem é a pessoa.
+- **Aceite conferido pelo papel**: `/painel/convites` manda no aceite o
+  papel que mostrou (`aceitar_convite(convite_id, papel_esperado)`). Se
+  outro dono reenviou o convite com outro papel (o id é o mesmo), o banco
+  recusa com `convite_mudou` depois das travas do aceite, nada é gravado, a
+  tela recarrega a lista com o papel novo e pede outro clique. As
+  repetições do aceite (resposta perdida, recarga da página) usam o papel
+  da primeira tentativa, guardado com a marca do aceite na aba; sem ele, o
+  aceite não é repetido às cegas. Recusar (nesta tela) e cancelar (na
+  Equipe) também mandam o papel mostrado: um convite reenviado com outro
+  papel não é encerrado sem ser visto, a lista recarrega e a ação pede
+  outra confirmação. Com o aceite de um convite ainda sem desfecho (resposta
+  perdida), recusar esse convite fica travado até a tentativa se resolver:
+  a repetição do aceite pode chegar depois da recusa e desfazer a última
+  intenção da pessoa.
+- **Senha trocada fora do fluxo** ("esqueci a senha" do Auth): o vínculo
+  aceito por convite fica suspenso até uma prova nova. `/painel/convites`
+  consulta `vinculo_espera_prova()` e, mesmo sem convite pendente, mostra
+  "Crie uma senha nova" (pela `concluir-senha`, numa sessão aberta pelo
+  link de acesso do e-mail; login com senha recebe a orientação de entrar
+  pelo link). Depois da senha, a sessão é renovada como no convite e o
+  painel volta a abrir a academia. O painel sem equipe aponta esse caminho.
+- **Conta com MFA** (TOTP verificado): a `concluir-senha` recusa com
+  `mfa_necessario` enquanto a sessão está em `aal1`. A tela guarda a senha
+  digitada só na memória, pede "Código do app autenticador", verifica o
+  fator na sessão da tela (`challengeAndVerify`; com o login trocado em
+  outra aba, nada é verificado) e reenvia a mesma senha. Com mais de
+  um app autenticador verificado, a pessoa escolhe qual gerou o código. Se a
+  lista não carregou (ou mudou), a verificação devolve a lista atual e a
+  tela passa a oferecer as opções, com a senha ainda guardada. Vale para a senha
+  do convite e para a senha nova do vínculo suspenso.
+- **`/painel/convites`** mostra cada convite como uma frase ("<Academia>
+  quer você na equipe como <papel>"). Com `app_metadata.definir_senha`, a
+  senha vem como etapa 1 (pela `concluir-senha`) e o aceite fica desligado
+  até ela ser salva. `senha_pendente` no aceite traz a etapa de volta.
+  Depois da senha e do aceite, o front renova a sessão (marco
+  `vale_a_partir`). Após o aceite, o painel abre na academia aceita. Sem
+  sessão, a tela pede o link do e-mail e não oferece login com senha
+  (`convite_exige_link`).
+- Login com sessão e sem academia vê "Você ainda não faz parte de nenhuma
+  equipe", com o link para os convites. Antes, essa pessoa voltava ao
+  formulário de login. O cabeçalho mostra "Convites (n)" quando há
+  pendentes.
+- O slug `convites` foi reservado (migration `slug_reservado_convites`,
+  check `academias_slug_nao_reservado`). Sem isso, uma academia com esse
+  slug teria o painel engolido pela tela dos convites.
 
 ## 6. Testes obrigatórios
 

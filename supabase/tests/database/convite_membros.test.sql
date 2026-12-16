@@ -4,7 +4,7 @@
 -- Academias A e B (ativas) e S (suspensa).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(151);
+select plan(163);
 
 -- ---------------------------------------------------------------------
 -- Auxiliares
@@ -533,6 +533,13 @@ select public.__como('e7c00000-0000-4000-8000-0000000000a2');
 select is((select count(*) from public.convites_equipe where academia_id <> 'e7c00000-0000-4000-8000-00000000000a'),
   0::bigint, 'admin de A não lê convites de B nem de S');
 select ok((select count(*) from public.convites_equipe) >= 10, 'admin de A lê os convites de A');
+select is((select count(*) from public.convites_pendentes_da_academia('e7c00000-0000-4000-8000-00000000000a')),
+          (select count(*) from public.convites_equipe where academia_id = 'e7c00000-0000-4000-8000-00000000000a' and status = 'pendente'),
+  'convites_pendentes_da_academia: os pendentes de A, para o admin (com o campo de_quem_pode calculado)');
+select ok(not exists (select 1 from public.convites_pendentes_da_academia('e7c00000-0000-4000-8000-00000000000a') where de_quem_pode is null),
+  'convites_pendentes_da_academia: de_quem_pode sempre preenchido');
+select is(public.__hint_de($$select * from public.convites_pendentes_da_academia('e7c00000-0000-4000-8000-00000000000b')$$),
+  'sem_permissao', 'admin de A não lista os convites de B');
 select throws_ok($$update public.convites_equipe set papel = 'admin'$$, '42501', null,
   'update direto em convites_equipe: permissão negada');
 select is((select string_agg(email || ':' || papel || case when ativo then '' else '-' end, ',' order by email collate "C")
@@ -616,10 +623,15 @@ select public.__como('e7c00000-0000-4000-8000-0000000000a3');
 select is((select count(*) from public.convites_equipe), 0::bigint, 'professor não lê convites');
 select is(public.__hint_de($$select * from public.equipe_da_academia('e7c00000-0000-4000-8000-00000000000a')$$),
   'sem_permissao', 'professor não lista a equipe');
+select is(public.__hint_de($$select * from public.convites_pendentes_da_academia('e7c00000-0000-4000-8000-00000000000a')$$),
+  'sem_permissao', 'professor não lista os convites');
+select ok(not has_function_privilege('anon', 'public.convites_pendentes_da_academia(uuid)', 'EXECUTE'),
+  'anon não executa convites_pendentes_da_academia');
 
 select public.__como('e7c00000-0000-4000-8000-0000000000d1');
 select is((select string_agg(academia_nome || ':' || papel, ',') from public.meus_convites()),
   'Convite A:dono', 'meus_convites: o convite do e-mail confirmado');
+select is((select academia_ativa from public.meus_convites()), true, 'meus_convites: academia em dia vem com academia_ativa');
 select is((select count(*) from public.convites_equipe), 0::bigint, 'o convidado não lê a tabela');
 select public.__como('e7c00000-0000-4000-8000-0000000000d2');
 select is((select count(*) from public.meus_convites()), 0::bigint, 'meus_convites: e-mail não confirmado vê lista vazia');
@@ -677,6 +689,19 @@ select is(public.__hint_de(format('select public.aceitar_convite(%L)', (public._
 select public.__como('e7c00000-0000-4000-8000-0000000000d1');
 select is(public.aceitar_convite((public.__conv('e7c00000-0000-4000-8000-00000000000a', 'conf@conv.test')).id),
   'e7c00000-0000-4000-8000-00000000000a'::uuid, 'aceite devolve a academia');
+select ok(public.meu_convite_aceito((public.__conv('e7c00000-0000-4000-8000-00000000000a', 'conf@conv.test')).id),
+  'meu_convite_aceito: o convite aceito por este login');
+select ok(public.__hint_de(format('select public.aceitar_convite(%L)', (public.__conv('e7c00000-0000-4000-8000-00000000000a', 'conf@conv.test')).id))
+            in ('convite_invalido', 'ja_membro'),
+  'repetir o aceite já gravado (resposta perdida) recusa sem gravar de novo');
+select public.__como('e7c00000-0000-4000-8000-0000000000d5');
+select ok(not public.meu_convite_aceito((public.__conv('e7c00000-0000-4000-8000-00000000000a', 'conf@conv.test')).id),
+  'meu_convite_aceito: o convite aceito por outra pessoa não aparece');
+select ok(not public.meu_convite_aceito('e7c00000-0000-4000-8000-0000000002c1'),
+  'meu_convite_aceito: o próprio convite ainda pendente não conta');
+select ok(not has_function_privilege('anon', 'public.meu_convite_aceito(uuid)', 'EXECUTE'),
+  'anon não executa meu_convite_aceito');
+select public.__como('e7c00000-0000-4000-8000-0000000000d1');
 select is(public.__sessoes('e7c00000-0000-4000-8000-0000000000d1'),
   'e7c00000-0000-4000-8000-0000000000d1', 'o aceite apaga as outras sessões da conta e mantém a atual');
 select public.__como_token('e7c00000-0000-4000-8000-0000000000d1', 0, 'e7c00000-0000-4000-8000-0000000000d1');
@@ -873,6 +898,8 @@ select is(public.__hint_de(format('select public.aceitar_convite(%L)', (public._
   'convite_invalido', 'recusado não pode mais ser aceito');
 
 select public.__como('e7c00000-0000-4000-8000-0000000000d5');
+select is((select academia_ativa from public.meus_convites() where convite_id = 'e7c00000-0000-4000-8000-0000000002c1'), false,
+  'meus_convites: convite de academia suspensa aparece com academia_ativa false');
 select is(public.__hint_de($$select public.aceitar_convite('e7c00000-0000-4000-8000-0000000002c1')$$)
           || '/' || public.__hint_de($$select public.recusar_convite('e7c00000-0000-4000-8000-0000000002c1')$$),
   'academia_suspensa/academia_suspensa', 'C6: academia suspensa não aceita nem recusa');

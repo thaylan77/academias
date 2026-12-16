@@ -68,6 +68,38 @@ Deno.test("passa ao banco o usuário, o iat e a sessão do token conferido", asy
   });
 });
 
+Deno.test("reenvio (convite_id): chama reenviar_convite_interna com o id e o papel esperado", async () => {
+  const r = await chama(
+    { rpc: { reenviar_convite_interna: criado("confirmada") } },
+    { ...CORPO, convite_id: CONVITE },
+  );
+  assertEquals([r.status, r.corpo], [200, { convite_id: CONVITE }]);
+  assertEquals(r.de("rpc:criar_convite_interna").length, 0);
+  assertEquals(r.de("rpc:reenviar_convite_interna")[0].args[0], {
+    p_user_id: USUARIO,
+    p_academia_id: ACADEMIA,
+    p_convite_id: CONVITE,
+    p_papel_esperado: "professor",
+    p_iat: 1700000000,
+    p_sessao: SESSAO,
+  });
+});
+
+Deno.test("reenvio de convite que mudou: 409 convite_mudou, sem envio", async () => {
+  const r = await chama(
+    { rpc: { reenviar_convite_interna: { error: { code: "P0001", hint: "convite_mudou", message: "x" } } } },
+    { ...CORPO, convite_id: CONVITE },
+  );
+  assertEquals([r.status, r.corpo], [409, { erro: "convite_mudou" }]);
+  assertEquals(r.de("enviarLinkMagico").length, 0);
+});
+
+Deno.test("convite_id que não é UUID: 400 dados_invalidos, sem chamar o banco", async () => {
+  const r = await chama({}, { ...CORPO, convite_id: "x" });
+  assertEquals([r.status, r.corpo], [400, { erro: "dados_invalidos" }]);
+  assertEquals(r.nomes().filter((n) => n.startsWith("rpc:")).length, 0);
+});
+
 Deno.test("conta nenhuma: cria a conta sem senha, manda um único link e só então neutraliza", async () => {
   const r = await chama({ rpc: { criar_convite_interna: criado("nenhuma") } });
   assertEquals([r.status, r.corpo], [200, { convite_id: CONVITE }]);

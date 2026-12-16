@@ -58,6 +58,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function statusDoHint(hint: string): number {
   if (hint === "sem_permissao") return 403;
   if (hint === "limite_convites" || hint === "convite_reenvio_cedo") return 429;
+  if (hint === "convite_mudou") return 409;
   return 400;
 }
 
@@ -111,28 +112,34 @@ async function tratar(req: Request, deps: DepsConvidar): Promise<Response> {
   } catch {
     return erro(400, "dados_invalidos");
   }
-  const { academia_id, email, papel } = corpo ?? {};
+  const { academia_id, email, papel, convite_id } = corpo ?? {};
   if (
     typeof academia_id !== "string" || !UUID.test(academia_id) ||
-    typeof email !== "string" || typeof papel !== "string"
+    typeof email !== "string" || typeof papel !== "string" ||
+    (convite_id !== undefined && (typeof convite_id !== "string" || !UUID.test(convite_id)))
   ) {
     return erro(400, "dados_invalidos");
   }
 
   // 1. O banco decide tudo (papel, limites, conta); a função só executa.
+  //    Com convite_id é o reenvio de um convite visto na lista: o banco
+  //    confere que ele ainda está pendente com o mesmo papel (convite_mudou)
+  //    e usa o e-mail do próprio convite.
   const claims = claimsDoToken(jwt);
-  const { data, error } = await deps.rpc("criar_convite_interna", {
+  const reenvio = convite_id !== undefined;
+  const nome = reenvio ? "reenviar_convite_interna" : "criar_convite_interna";
+  const alvo = reenvio ? { p_convite_id: convite_id, p_papel_esperado: papel } : { p_email: email, p_papel: papel };
+  const { data, error } = await deps.rpc(nome, {
     p_user_id: userId,
     p_academia_id: academia_id,
-    p_email: email,
-    p_papel: papel,
+    ...alvo,
     p_iat: claims.iat,
     p_sessao: claims.sessao,
   });
   if (error) {
     const hint = hintDoErro(error);
     if (hint) return erro(statusDoHint(hint), hint);
-    deps.log(`convidar-membro: erro inesperado em criar_convite_interna (código ${codigoDoErro(error)})`);
+    deps.log(`convidar-membro: erro inesperado em ${nome} (código ${codigoDoErro(error)})`);
     return erro(500, "erro_interno");
   }
   const c = data as Criado;

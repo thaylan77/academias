@@ -83,6 +83,14 @@ deno test --frozen --no-prompt tests/*_test.ts   # Auth simulado
   Antes do `db push` que trouxer o convite, confira a versão em
   `GET /auth/v1/health` (com a chave publishable). Versão mais antiga: não
   aplique e avise o dono do projeto.
+- **Ordem da publicação:** migrations (`db push`) e Edge Functions
+  (`functions deploy`) antes de publicar o front que depende delas. Antes de
+  liberar o front, confira que as RPCs novas respondem pelo PostgREST (uma
+  chamada com a chave publishable que não devolva `PGRST202`) e abra o
+  painel com um login de vínculo anterior ao PR. Sem
+  `sessao_precisa_renovar` no banco, o painel não abre (fica em "Atualizar"):
+  a ordem é obrigatória. Só a falta de `vinculo_espera_prova` é tolerada
+  (a tela de convites segue sem o atalho da senha nova).
 - Edge Functions: depois do merge que as mudar, na mesma pasta,
   `npx supabase@2.119.0 functions deploy convidar-membro concluir-senha`. A
   `convidar-membro` precisa do segredo `SITE_URL` (a URL pública do painel,
@@ -197,7 +205,7 @@ Plano, status e slug da academia só mudam via `service_role` (billing do SaaS).
 
 | Nome                                   | Quem chama   | Faz                                                        |
 |----------------------------------------|--------------|------------------------------------------------------------|
-| `criar_academia(nome, slug)`           | logado       | onboarding: cria academia em trial e vira dono; recusa slug reservado (`painel`, `portal`, `api`, `admin`, `entrar`, `assets`) |
+| `criar_academia(nome, slug)`           | logado       | onboarding: cria academia em trial e vira dono; recusa slug reservado (`painel`, `portal`, `api`, `admin`, `entrar`, `assets`, `convites`) |
 | `academia_publica(slug)`               | anon         | dados públicos para a página de matrícula                  |
 | `matricula_online(slug, dados)`        | anon         | cria aluno + matrícula `pendente` (recepção aprova)        |
 | `vincular_meu_cadastro_aluno()`        | logado       | liga login (e-mail confirmado) aos alunos ativos           |
@@ -216,17 +224,23 @@ Plano, status e slug da academia só mudam via `service_role` (billing do SaaS).
 | `salvar_turma(academia_id, dados, turma_id?)` | dono, admin | turma e horários numa transação; turma com presença não troca de modalidade |
 | `anonimizar_aluno(aluno_id)`           | dono, admin  | LGPD: substitui o delete de aluno                          |
 | `criar_convite_interna(user_id, academia_id, email, papel)` | Edge Function `convidar-membro` (service_role) | convite da equipe por e-mail (dono convida até dono; admin, até admin), um pendente por e-mail e academia, 7 dias; devolve o estado da conta só para a função; limite de reenvio e diário |
+| `reenviar_convite_interna(user_id, academia_id, convite_id, papel_esperado)` | Edge Function `convidar-membro` (service_role), quando o pedido traz `convite_id` | reenvio de um convite visto na lista: sob as travas, confere que ele é da academia, está pendente e tem o papel esperado (senão `convite_mudou`) e segue por `criar_convite_interna` com o e-mail do próprio convite |
 | `confirmar_envio_convite_interna(envio_id)` / `liberar_envio_convite_interna(envio_id)` | Edge Function `convidar-membro` (service_role) | confirma a reserva de envio quando o provedor aceita (o intervalo conta dali) ou a tira da cota quando ele recusa de vez |
-| `definir_senha_comprovada_interna(user_id, sessao, senha, aal?)` | Edge Function `concluir-senha` (service_role) | grava a senha nova (bcrypt) e a prova (horário, sessão e hash dessa senha) na mesma operação, com a conta travada; o aceite e o vínculo por convite exigem a prova |
+| `definir_senha_comprovada_interna(user_id, sessao, senha, aal?, operacao?)` | Edge Function `concluir-senha` (service_role) | grava a senha nova (bcrypt) e a prova (horário, sessão, hash dessa senha e a operação do envio) na mesma operação, com a conta travada; o aceite e o vínculo por convite exigem a prova; uma prova da mesma sessão que ainda vale não é substituída: outra operação, chamada sem operação ou a mesma operação com outra senha recebem `senha_ja_definida` (a repetição idêntica, `senha_repetida`) |
 | `neutralizar_conta_nao_confirmada_interna(user_id)` | Edge Function `convidar-membro` (service_role) | conta com o e-mail do convidado ainda não confirmada: com a conta travada, derruba a senha, as sessões e os tokens de uso único e marca `definir_senha`; conta já confirmada não é tocada (devolve false) |
 | `conta_nao_confirmada_por_email_interna(email)` | Edge Function `convidar-membro` (service_role) | id da conta não confirmada do endereço (o cadastro que surgiu no meio do convite), ou null |
 | `registrar_tentativa_senha_interna(user_id, sessao, aal)` | Edge Function `concluir-senha` (service_role) | registra a tentativa de definir a senha (transação própria, antes do bcrypt); confere antes a sessão e, com MFA, o aal (sem debitar); `limite` a partir da sexta em 15 minutos |
 | `conferir_envio_convite_interna(envio_id)` | Edge Function `convidar-membro` (service_role) | antes de qualquer chamada ao Auth: reserva em aberto e convite pendente e no prazo; senão libera a reserva e devolve false |
 | `assumir_envio_convite_interna(envio_id)` / `liberar_reservas_abandonadas_interna(idade?)` | Edge Function `convidar-membro` / job pg_cron a cada minuto (service_role) | o worker assume a reserva logo antes de chamar o Auth (`tentativa_em`); o job libera a reserva que ninguém assumiu em 2 minutos |
 | `expurgar_convites_envios(lote?)` | job pg_cron (06:30 UTC) | apaga de `convites_envios` os registros fora das janelas da C10 (mais de 3 dias), em lotes |
-| `cancelar_convite(convite_id)` | dono, admin | cancela convite pendente (admin não cancela o de dono) |
-| `meus_convites()` / `aceitar_convite(convite_id)` / `recusar_convite(convite_id)` | logado | convites pendentes do e-mail confirmado do login; o aceite grava em `membros_academia` (novo, reativação ou troca do papel `aluno`) |
+| `cancelar_convite(convite_id, papel_esperado?)` | dono, admin | cancela convite pendente (admin não cancela o de dono); com `papel_esperado` (o front sempre manda), `convite_mudou` se o convite foi reenviado com outro papel |
+| `meus_convites()` / `aceitar_convite(convite_id, papel_esperado?)` / `recusar_convite(convite_id, papel_esperado?)` | logado | convites pendentes do e-mail confirmado do login, com `academia_ativa` (suspensa: aceite e recusa recusados); o aceite grava em `membros_academia` (novo, reativação ou troca do papel `aluno`); com `papel_esperado` (o front sempre manda o papel mostrado), recusa com `convite_mudou` se o convite foi reenviado com outro papel; a recusa com `papel_esperado` confere o mesmo |
 | `equipe_da_academia(academia_id)` | dono, admin | membros da equipe e o totem, sem o papel `aluno`; e-mail só de vínculo verificado (`membros_academia.verificado`: convite aceito, criação da academia ou `service_role`; os anteriores ao convite ficam sem e-mail até um aceite) |
+| `convites_pendentes_da_academia(academia_id)` | dono, admin | convites com status pendente (os vencidos também) e `de_quem_pode`, calculado no servidor (`convite_de_quem_pode` não é executável por `authenticated`) |
+| `meu_convite_aceito(convite_id)` | logado | o convite (pelo id) foi aceito por este login; a tela consulta depois de repetir um aceite com a resposta perdida (a repetição espera a tentativa em andamento) |
+| `minha_prova_de_senha()`               | logado       | a prova de senha da sessão do token vale (desta sessão, senha atual comprovada, sem `definir_senha`), a operação que a gravou e a sessão do token lido; a tela consulta depois de uma resposta perdida da `concluir-senha` |
+| `vinculo_espera_prova()`               | logado       | algum vínculo de equipe ativo, aceito por convite, só não vale porque a senha atual não é a comprovada (trocada fora da `concluir-senha`); `/painel/convites` oferece a senha nova mesmo sem convite |
+| `sessao_precisa_renovar()`             | logado       | algum vínculo de equipe ativo só não vale para o token por ser de antes do marco (renovar o faz valer); o painel consulta antes de listar as academias |
 | `registrar_graduacao(academia_id, dados)` | dono, admin, professor | graduação com data no dia da academia (nunca no futuro) e grau dentro da faixa |
 | `vw_graduacao_atual`                   | equipe/aluno | faixa e grau atuais por modalidade                         |
 | `vw_progresso_graduacao`               | equipe/aluno | aulas e meses desde a última graduação, campo `apto`       |
@@ -368,8 +382,6 @@ Conta como **código que roda**:
 
 - Matrícula online atrás de Edge Function com captcha (Cloudflare Turnstile);
   depois revogar `matricula_online` de `anon`.
-- Convite de membros: telas Equipe e `/painel/convites` (banco e Edge
-  Functions prontos).
 - Financeiro: Edge Functions do gateway e do webhook e emissão automática
   das cobranças geradas pelo job diário (spec em `docs/specs/financeiro-gateway-webhook.md`;
   funções `*_interna` e `gateway_*` são só para `service_role`).

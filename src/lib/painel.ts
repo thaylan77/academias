@@ -24,7 +24,7 @@ export interface AcademiaDoMembro {
 
 const FUSO_PADRAO = "America/Fortaleza";
 
-export type SecaoPainel = "inicio" | "alunos" | "turmas" | "matriculas" | "cobrancas" | "graduacoes";
+export type SecaoPainel = "inicio" | "alunos" | "turmas" | "matriculas" | "cobrancas" | "graduacoes" | "equipe";
 
 export interface ItemMenu {
   secao: SecaoPainel;
@@ -41,6 +41,7 @@ const MENU: Array<ItemMenu & { papeis: PapelPainel[] }> = [
   { secao: "matriculas", rotulo: "Matrículas", papeis: ["dono", "admin", "recepcao"] },
   { secao: "cobrancas", rotulo: "Cobranças", papeis: ["dono", "admin", "recepcao"] },
   { secao: "graduacoes", rotulo: "Graduações", papeis: ["dono", "admin", "professor", "recepcao"] },
+  { secao: "equipe", rotulo: "Equipe", papeis: ["dono", "admin"] },
 ];
 
 export function itensDoMenu(papel: PapelPainel): ItemMenu[] {
@@ -140,7 +141,8 @@ function mensagemDeFalhaNoLogin(erro: { status?: number; code?: string }): strin
 }
 
 const MSG_FALHA_AO_CARREGAR = "Não foi possível carregar suas academias. Verifique a conexão e tente de novo.";
-const MSG_SEM_VINCULO = "Este login não faz parte da equipe de nenhuma academia.";
+const MSG_SEM_VINCULO =
+  "Este login não faz parte da equipe de nenhuma academia. Se você recebeu um convite, abra o link que chegou no seu e-mail.";
 const MSG_SESSAO_MUDOU = "A sessão deste navegador mudou em outra aba. Entre de novo.";
 
 /**
@@ -226,29 +228,130 @@ export async function entrarNoPainel(
  * (um totem, por exemplo). Devolve `false` se a sessão pode ter ficado
  * guardada: com o token vencido e a renovação falhando (rede), o SDK devolve
  * erro antes de remover a sessão, e ela voltaria ao reabrir o painel.
+ * `global`: encerra no servidor todas as sessões do login. É a saída da senha
+ * com a resposta perdida: a tentativa que ainda chegar ao banco não encontra
+ * mais a sessão e é recusada (convite_exige_link).
  */
-export async function sairDoPainel(): Promise<boolean> {
+/**
+ * `sessaoEsperada` (saída global da senha incerta): revoga só essa sessão
+ * e as do mesmo login, com o token dela, e não com o que o navegador tiver
+ * na hora. Se o login mudou em outra aba, não revoga nada
+ * ("sessao_trocada"); a sessão local só é limpa se ainda for a esperada.
+ */
+export async function sairDoPainel(
+  escopo: "local" | "global" = "local",
+  sessaoEsperada?: string,
+): Promise<boolean | "sessao_trocada"> {
   sessaoDemo = false;
   if (!supabase) return true;
   try {
-    const { error } = await supabase.auth.signOut({ scope: "local" });
-    return !error;
+    if (!sessaoEsperada) {
+      const { error } = await supabase.auth.signOut({ scope: escopo });
+      return !error;
+    }
+    // Erro na leitura (token vencido e renovação sem rede): falha de saída,
+    // não troca de login. Só uma leitura bem-sucedida com outra sessão (ou
+    // nenhuma) é "sessao_trocada".
+    // Guardada antes da leitura: com o token vencido, a leitura renova, e o
+    // SDK apaga a sessão se a renovação for recusada de vez.
+    const guardadaAntes = sessaoGuardada();
+    const { data, error: erroDaLeitura } = await supabase.auth.getSession();
+    if (erroDaLeitura) {
+      // Renovação recusada porque a sessão esperada já não existe no
+      // servidor (uma saída anterior revogou e a resposta se perdeu): a
+      // saída já aconteceu. Qualquer outro erro é falha de saída.
+      if (guardadaAntes !== sessaoEsperada || !sessaoNaoExisteMais(erroDaLeitura)) return false;
+      limparSessaoGuardadaSeFor(sessaoEsperada);
+      return true;
+    }
+    const token = data.session?.access_token;
+    if (!token || sessaoDoToken(token) !== sessaoEsperada) return "sessao_trocada";
+    const { error } = await supabase.auth.admin.signOut(token, escopo);
+    // session_not_found: o token é da sessão esperada, e o servidor diz que
+    // ela não existe mais. Uma saída anterior revogou e a resposta se
+    // perdeu; a gravação atrasada da senha já não acha a sessão. Conta como
+    // saída feita, para a tela seguir para o link novo.
+    if (error && !sessaoNaoExisteMais(error)) return false;
+    // A sessão revogada sai deste navegador; outro login que entrou durante
+    // a saída fica. Sem chamar o signOut local do SDK, que leria a sessão
+    // corrente: confere e apaga a guardada numa só operação síncrona.
+    limparSessaoGuardadaSeFor(sessaoEsperada);
+    return true;
   } catch {
     return false;
   }
 }
 
 /**
- * Avisa quando o usuário da sessão muda (saída ou entrada em outra aba,
- * troca de login). Recebe o id do usuário, ou `null` sem sessão. Devolve a
- * função que para de observar.
+ * O Auth disse que a sessão não existe mais: session_not_found (token de
+ * sessão revogada) ou refresh_token_not_found (a revogação apaga os refresh
+ * tokens). Fora daqui fica refresh_token_already_used, que pode ser só outra
+ * aba renovando a mesma sessão, ainda viva.
  */
-export function observarSessao(aoMudar: (usuarioId: string | null) => void): () => void {
+function sessaoNaoExisteMais(erro: unknown): boolean {
+  const codigo = (erro as { code?: unknown } | null)?.code;
+  return codigo === "session_not_found" || codigo === "refresh_token_not_found";
+}
+
+/** session_id da sessão guardada no navegador, ou null. */
+function sessaoGuardada(): string | null {
+  const chave = (supabase?.auth as unknown as { storageKey?: string } | undefined)?.storageKey;
+  if (!chave) return null;
+  try {
+    const guardada = localStorage.getItem(chave);
+    const token = guardada ? JSON.parse(guardada)?.access_token : null;
+    return typeof token === "string" ? sessaoDoToken(token) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Apaga a sessão guardada no navegador só se ela ainda for `sessao`. */
+function limparSessaoGuardadaSeFor(sessao: string) {
+  const chave = (supabase?.auth as unknown as { storageKey?: string } | undefined)?.storageKey;
+  if (!chave) return;
+  try {
+    const guardada = localStorage.getItem(chave);
+    const token = guardada ? JSON.parse(guardada)?.access_token : null;
+    if (typeof token === "string" && sessaoDoToken(token) === sessao) localStorage.removeItem(chave);
+  } catch {
+    /* nada guardado, ou ilegível: nada a apagar */
+  }
+}
+
+function sessaoDoToken(token: string): string | null {
+  try {
+    const base64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+    return typeof claims?.session_id === "string" ? claims.session_id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Avisa quando a sessão muda (saída ou entrada em outra aba, troca de
+ * login). Recebe o id do usuário (ou `null` sem sessão) e o session_id do
+ * token (a renovação mantém o mesmo). Devolve a função que para de observar.
+ */
+export function observarSessao(aoMudar: (usuarioId: string | null, sessaoId: string | null) => void): () => void {
   if (!supabase) return () => {};
   const { data } = supabase.auth.onAuthStateChange((_evento, sessao) => {
-    aoMudar(sessao?.user.id ?? null);
+    aoMudar(sessao?.user.id ?? null, sessao ? sessaoDoToken(sessao.access_token) : null);
   });
   return () => data.subscription.unsubscribe();
+}
+
+/**
+ * Id do login da sessão guardada neste navegador, sem ir à rede, ou `null`.
+ * Serve para a tela distinguir "sem sessão" de "sessão sem academia" e para
+ * marcar o próprio usuário na lista da equipe; quem protege é o RLS.
+ */
+export async function usuarioDaSessao(): Promise<string | null> {
+  if (!supabase) return import.meta.env.DEV && sessaoDemo ? "demo" : null;
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  return data.session?.user.id ?? null;
 }
 
 // ------------------------------------------------------------------ escolha da academia
@@ -305,8 +408,19 @@ export interface CaminhoPainel {
   item: string | null;
 }
 
-const SECOES: SecaoPainel[] = ["inicio", "alunos", "turmas", "matriculas", "cobrancas", "graduacoes"];
+const SECOES: SecaoPainel[] = ["inicio", "alunos", "turmas", "matriculas", "cobrancas", "graduacoes", "equipe"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * `/painel/convites`: os convites do login, fora de qualquer academia. O slug
+ * `convites` é reservado no banco (academias_slug_nao_reservado).
+ */
+export const CAMINHO_CONVITES = "/painel/convites";
+
+export function ehCaminhoDeConvites(pathname: string): boolean {
+  const partes = pathname.split("/").filter(Boolean);
+  return partes[0] === "painel" && partes[1] === "convites" && partes.length === 2;
+}
 
 /** Lê `/painel`, `/painel/<slug>`, `/painel/<slug>/<seção>` e `/painel/<slug>/<seção>/<id ou novo>`. */
 export function lerCaminhoPainel(pathname: string): CaminhoPainel {

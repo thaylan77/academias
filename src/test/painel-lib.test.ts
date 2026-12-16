@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   AcademiaDoMembro,
   caminhoPainel,
+  ehCaminhoDeConvites,
   escolherAcademia,
   itensDoMenu,
   lerCaminhoPainel,
@@ -14,6 +15,14 @@ const A: AcademiaDoMembro = { academia_id: "a", nome: "Academia A", slug: "acade
 const B: AcademiaDoMembro = { academia_id: "b", nome: "Academia B", slug: "academia-b", papel: "professor", ativa: false, fuso: "America/Fortaleza" };
 
 describe("Menu por papel (tabela do AGENTS.md)", () => {
+  it("Equipe só para dono e admin", () => {
+    expect(papelPodeVer("dono", "equipe")).toBe(true);
+    expect(papelPodeVer("admin", "equipe")).toBe(true);
+    expect(papelPodeVer("professor", "equipe")).toBe(false);
+    expect(papelPodeVer("recepcao", "equipe")).toBe(false);
+    expect(lerCaminhoPainel("/painel/academia-a/equipe")).toEqual({ slug: "academia-a", secao: "equipe", item: null });
+  });
+
   it("professor não vê matrículas nem cobranças", () => {
     const secoes = itensDoMenu("professor").map((i) => i.secao);
     expect(secoes).toEqual(["inicio", "alunos", "turmas", "graduacoes"]);
@@ -29,7 +38,7 @@ describe("Menu por papel (tabela do AGENTS.md)", () => {
 
   it("dono e admin veem tudo", () => {
     for (const papel of ["dono", "admin"] as const) {
-      expect(itensDoMenu(papel)).toHaveLength(6);
+      expect(itensDoMenu(papel).map((i) => i.secao)).toEqual(["inicio", "alunos", "turmas", "matriculas", "cobrancas", "graduacoes", "equipe"]);
     }
   });
 });
@@ -52,6 +61,14 @@ describe("Qual academia abrir", () => {
 });
 
 describe("Caminhos do painel", () => {
+  it("/painel/convites é a tela dos convites, não uma academia", () => {
+    expect(ehCaminhoDeConvites("/painel/convites")).toBe(true);
+    expect(ehCaminhoDeConvites("/painel/convites/")).toBe(true);
+    expect(ehCaminhoDeConvites("/painel/convites/alunos")).toBe(false);
+    expect(ehCaminhoDeConvites("/painel/academia-a")).toBe(false);
+    expect(ehCaminhoDeConvites("/convites")).toBe(false);
+  });
+
   it("lê e monta /painel, /painel/<slug> e /painel/<slug>/<seção>", () => {
     expect(lerCaminhoPainel("/painel")).toEqual({ slug: null, secao: "inicio", item: null });
     expect(lerCaminhoPainel("/painel/academia-a")).toEqual({ slug: "academia-a", secao: "inicio", item: null });
@@ -225,7 +242,7 @@ describe("Academias do login", () => {
 
     it("recusa (sem vínculo ou erro ao carregar) não toca a sessão do navegador, nem a de outro usuário", async () => {
       const casos: Array<[unknown[], boolean, string]> = [
-        [SO_TOTEM, false, "Este login não faz parte da equipe de nenhuma academia."],
+        [SO_TOTEM, false, "Este login não faz parte da equipe de nenhuma academia. Se você recebeu um convite, abra o link que chegou no seu e-mail."],
         [VINCULOS, true, "Não foi possível carregar suas academias. Verifique a conexão e tente de novo."],
       ];
       for (const [vinculos, comErro, mensagem] of casos) {
@@ -357,6 +374,139 @@ describe("Academias do login", () => {
     expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 
+  it("sair global encerra no servidor todas as sessões do login", async () => {
+    const cliente = clienteFalso(VINCULOS, {});
+    const lib = await carregarComCliente(cliente);
+    expect(await lib.sairDoPainel("global")).toBe(true);
+    expect(cliente.auth.signOut).toHaveBeenCalledWith({ scope: "global" });
+  });
+
+  describe("sair global presa a uma sessão (senha incerta)", () => {
+    const tokenDa = (sessao: string) =>
+      `x.${btoa(JSON.stringify({ session_id: sessao })).replace(/=+$/, "")}.y`;
+    const comSessoes = (...sessoes: string[]) => {
+      const cliente = clienteFalso(VINCULOS, {});
+      for (const s of sessoes) {
+        cliente.auth.getSession.mockResolvedValueOnce({ data: { session: { access_token: tokenDa(s) } }, error: null });
+      }
+      const admin = { signOut: vi.fn().mockResolvedValue({ data: null, error: null }) };
+      (cliente.auth as unknown as { admin: typeof admin }).admin = admin;
+      (cliente.auth as unknown as { storageKey: string }).storageKey = CHAVE;
+      return { cliente, admin };
+    };
+    const CHAVE = "sb-teste-auth-token";
+    const guardar = (sessao: string) => localStorage.setItem(CHAVE, JSON.stringify({ access_token: tokenDa(sessao) }));
+    afterEach(() => localStorage.removeItem(CHAVE));
+
+    it("revoga com o token da sessão esperada e apaga a sessão guardada, sem a saída local do SDK", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      guardar("s1");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(admin.signOut).toHaveBeenCalledWith(tokenDa("s1"), "global");
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+      expect(cliente.auth.signOut).not.toHaveBeenCalled();
+    });
+
+    it("login gravado por outra aba logo antes da limpeza: a sessão nova fica", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      guardar("s1");
+      admin.signOut.mockImplementation(async () => {
+        guardar("s2"); // outra aba grava o login novo enquanto a revogação roda
+        return { data: null, error: null };
+      });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(JSON.parse(localStorage.getItem(CHAVE)!).access_token).toBe(tokenDa("s2"));
+      expect(cliente.auth.signOut).not.toHaveBeenCalled();
+    });
+
+    it("login trocado em outra aba antes da saída: não revoga nada", async () => {
+      const { cliente, admin } = comSessoes("s2");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe("sessao_trocada");
+      expect(admin.signOut).not.toHaveBeenCalled();
+      expect(cliente.auth.signOut).not.toHaveBeenCalled();
+    });
+
+    it("leitura da sessão com erro (token vencido, sem rede): falha de saída, não troca de login", async () => {
+      const { cliente, admin } = comSessoes();
+      cliente.auth.getSession.mockResolvedValueOnce({ data: { session: null }, error: { message: "rede" } });
+      guardar("s1");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      expect(admin.signOut).not.toHaveBeenCalled();
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+    });
+
+    it("primeira saída revoga e perde a resposta; a segunda recebe session_not_found: conta como saída e limpa", async () => {
+      const { cliente, admin } = comSessoes("s1", "s1");
+      guardar("s1");
+      admin.signOut
+        .mockRejectedValueOnce(new Error("rede")) // o servidor revogou, a resposta se perdeu
+        .mockResolvedValueOnce({ data: null, error: { status: 403, code: "session_not_found" } });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+    });
+
+    it("session_not_found com outro login gravado durante a saída: a sessão nova fica", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      guardar("s1");
+      admin.signOut.mockImplementation(async () => {
+        guardar("s2");
+        return { data: null, error: { status: 403, code: "session_not_found" } };
+      });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(JSON.parse(localStorage.getItem(CHAVE)!).access_token).toBe(tokenDa("s2"));
+    });
+
+    it("token vencido e renovação recusada com refresh_token_not_found: a sessão esperada já saiu", async () => {
+      const { cliente, admin } = comSessoes();
+      cliente.auth.getSession.mockResolvedValueOnce({
+        data: { session: null },
+        error: { status: 400, code: "refresh_token_not_found" },
+      });
+      guardar("s1");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(admin.signOut).not.toHaveBeenCalled();
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+    });
+
+    it("renovação recusada de outra sessão guardada, ou refresh_token_already_used: falha de saída", async () => {
+      const { cliente } = comSessoes();
+      cliente.auth.getSession
+        .mockResolvedValueOnce({ data: { session: null }, error: { status: 400, code: "refresh_token_not_found" } })
+        .mockResolvedValueOnce({ data: { session: null }, error: { status: 400, code: "refresh_token_already_used" } });
+      guardar("s2");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      guardar("s1");
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+    });
+
+    it("revogação com outro erro de autorização: continua falha", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      guardar("s1");
+      admin.signOut.mockResolvedValue({ data: null, error: { status: 403, code: "bad_jwt" } });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+    });
+
+    it("revogação que falha: avisa (a sessão pode ter ficado)", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      admin.signOut.mockResolvedValue({ data: null, error: { status: 0 } });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+    });
+  });
+
   it("sair avisa quando a sessão pode ter ficado guardada (erro devolvido ou lançado)", async () => {
     const comErro = clienteFalso(VINCULOS, {});
     // Token vencido e renovação falhando: o SDK devolve erro sem remover a sessão.
@@ -370,23 +520,24 @@ describe("Academias do login", () => {
     expect(await lib.sairDoPainel()).toBe(false);
   });
 
-  it("observarSessao repassa o id do usuário (ou null) e para de observar", async () => {
+  it("observarSessao repassa o id do usuário e o da sessão (ou null) e para de observar", async () => {
     const cliente = clienteFalso(VINCULOS, {});
     const unsubscribe = vi.fn();
-    let callback: (evento: string, sessao: { user: { id: string } } | null) => void = () => {};
+    let callback: (evento: string, sessao: { user: { id: string }; access_token: string } | null) => void = () => {};
     cliente.auth.onAuthStateChange.mockImplementation((cb) => {
       callback = cb;
       return { data: { subscription: { unsubscribe } } };
     });
     const lib = await carregarComCliente(cliente);
 
-    const vistos: Array<string | null> = [];
-    const parar = lib.observarSessao((id) => vistos.push(id));
-    callback("SIGNED_IN", { user: { id: "u1" } });
+    const vistos: Array<[string | null, string | null]> = [];
+    const parar = lib.observarSessao((id, sessao) => vistos.push([id, sessao]));
+    const token = `x.${btoa(JSON.stringify({ session_id: "s9" })).replace(/=+$/, "")}.y`;
+    callback("SIGNED_IN", { user: { id: "u1" }, access_token: token });
     callback("SIGNED_OUT", null);
     parar();
 
-    expect(vistos).toEqual(["u1", null]);
+    expect(vistos).toEqual([["u1", "s9"], [null, null]]);
     expect(unsubscribe).toHaveBeenCalled();
   });
 });

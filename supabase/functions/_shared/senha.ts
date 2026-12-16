@@ -18,6 +18,9 @@ export interface DepsSenha {
  */
 export const POR_LINK = new Set(["otp", "magiclink", "invite", "recovery", "email/signup", "email_change"]);
 
+/** Operação do envio (uuid gerado pelo front), gravada com a prova. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function concluirSenha(req: Request, deps: DepsSenha): Promise<Response> {
   try {
     return await tratar(req, deps);
@@ -43,12 +46,19 @@ async function tratar(req: Request, deps: DepsSenha): Promise<Response> {
   }
 
   let senha: unknown;
+  let operacao: unknown;
   try {
-    senha = (await req.json())?.senha;
+    const corpo = await req.json();
+    senha = corpo?.senha;
+    operacao = corpo?.operacao;
   } catch {
     return erro(400, "dados_invalidos");
   }
   if (typeof senha !== "string") return erro(400, "dados_invalidos");
+  // A operação é opcional (front anterior); se vier, é um uuid.
+  if (operacao !== undefined && operacao !== null && (typeof operacao !== "string" || !UUID.test(operacao))) {
+    return erro(400, "dados_invalidos");
+  }
 
   // Limite por conta antes do bcrypt (5 em 15 minutos), registrado numa
   // transação própria: a recusa da senha não desfaz a tentativa.
@@ -73,6 +83,9 @@ async function tratar(req: Request, deps: DepsSenha): Promise<Response> {
     p_senha: senha,
     // Com MFA, o banco exige aal2 no token apresentado e na sessão viva.
     p_aal: claims.aal,
+    // A prova guarda a operação: o front confere a sua depois de uma
+    // resposta perdida, e outra aba da mesma sessão não substitui a prova.
+    p_operacao: typeof operacao === "string" ? operacao : null,
   });
   if (error) {
     const hint = hintDoErro(error);
