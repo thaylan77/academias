@@ -53,7 +53,23 @@ describe("Painel: /painel/convites", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Aceitar o convite/ }));
     await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
-    expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao");
+    expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao", "professor");
+  });
+
+  it("convite reenviado com outro papel enquanto a tela estava aberta: não aceita, avisa e mostra o papel novo", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    const aceitar = vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
+      sucesso: false, hint: "convite_mudou", mensagem: "Este convite mudou de papel desde que a lista foi aberta. Confira o papel e aceite de novo.",
+    });
+    const { aoAceitar } = montar();
+    await screen.findByText("Academia Leão quer você na equipe como professor.");
+    vi.mocked(lib.listarMeusConvites).mockResolvedValue([{ ...CONVITE, papel: "dono" }]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Aceitar o convite/ }));
+    expect(await screen.findByText(/mudou de papel desde que a lista foi aberta/)).toBeInTheDocument();
+    expect(await screen.findByText("Academia Leão quer você na equipe como dono.")).toBeInTheDocument();
+    expect(aceitar).toHaveBeenCalledTimes(1);
+    expect(aoAceitar).not.toHaveBeenCalled();
   });
 
   it("conta marcada para definir senha: etapa 1 antes, aceite só depois da senha salva", async () => {
@@ -803,7 +819,7 @@ describe("Painel: /painel/convites", () => {
     expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
     await waitFor(() => expect(aoAceitar).toHaveBeenCalledWith("acad-leao"));
-    expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao");
+    expect(aceitar).toHaveBeenCalledWith("c1", "acad-leao", undefined);
   });
 });
 

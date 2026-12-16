@@ -94,8 +94,8 @@ export type RenovacaoQueFalta = { academiaId?: string; conviteId?: string; incer
  * ja_membro), e só então meu_convite_aceito decide pelo id do convite. null:
  * ainda sem resposta definitiva (sem conexão).
  */
-export async function retomarAceite(conviteId: string, academiaId: string): Promise<Resultado | null> {
-  const res = await aceitarConvite(conviteId, academiaId);
+export async function retomarAceite(conviteId: string, academiaId: string, papel?: string): Promise<Resultado | null> {
+  const res = await aceitarConvite(conviteId, academiaId, papel);
   if (res.sucesso) return res;
   if (res.hint === null) return null;
   return decidirRecusaDoAceite(conviteId, academiaId, res);
@@ -447,14 +447,14 @@ export const ConvitesTela: React.FC<{
       let res!: Resultado;
       let incerto = false;
       await gravando(async () => {
-        res = await aceitarConvite(c.convite_id, c.academia_id);
+        res = await aceitarConvite(c.convite_id, c.academia_id, c.papel);
         // Resposta perdida: repete o aceite até uma resposta definitiva. Sem
         // ela (ainda sem conexão), fica incerto. Recusa que pede conferência:
         // meu_convite_aceito decide.
         if (!res.sucesso) {
           const definitiva =
             res.hint === null
-              ? await retomarAceite(c.convite_id, c.academia_id)
+              ? await retomarAceite(c.convite_id, c.academia_id, c.papel)
               : await decidirRecusaDoAceite(c.convite_id, c.academia_id, res);
           if (definitiva === null) {
             incerto = true;
@@ -489,8 +489,9 @@ export const ConvitesTela: React.FC<{
         geracao.current++;
         setEstado((e) => (e.fase === "pronto" ? { ...e, definirSenha: true } : e));
       }
-      if (res.hint === "convite_invalido") {
-        // O convite sai da lista: o aviso vai para o topo.
+      if (res.hint === "convite_invalido" || res.hint === "convite_mudou") {
+        // O convite sai da lista ou volta com o papel novo: o aviso vai para
+        // o topo, e um novo aceite precisa de outro clique.
         await carregar(true);
         setAviso({ linha: "geral", tipo: "erro", texto: res.mensagem });
         return;

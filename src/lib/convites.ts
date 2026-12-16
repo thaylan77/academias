@@ -117,6 +117,7 @@ const MENSAGEM_DO_HINT: Record<string, string> = {
   sessao_trocada: "O login mudou em outra aba. Recarregue a página para continuar com o login atual.",
   // aceite e recusa
   convite_invalido: "Este convite não vale mais. Peça um novo à academia.",
+  convite_mudou: "Este convite mudou de papel desde que a lista foi aberta. Confira o papel e aceite de novo.",
   ja_membro: "Você já faz parte da equipe desta academia.",
   academia_suspensa: "A assinatura desta academia está suspensa. Fale com a academia.",
   email_nao_confirmado: "Seu e-mail ainda não foi confirmado. Abra o link do e-mail do convite.",
@@ -350,12 +351,31 @@ export async function renovarSeFaltar(): Promise<boolean> {
 const PREFIXO_ACEITE_NA_ABA = "honorteam:aceite-na-aba:";
 const chaveDoAceite = (sessaoId: string, conviteId: string) => `${PREFIXO_ACEITE_NA_ABA}${sessaoId}:${conviteId}`;
 
-function marcarAceite(sessaoId: string, conviteId: string, academiaId: string) {
+// Papel mostrado ao aceitar, por convite: as repetições (resposta perdida,
+// recarga) conferem o mesmo papel no servidor. Na memória para a página
+// aberta e na marca da aba para depois de recarregar.
+const papelDoAceite = new Map<string, string>();
+
+function marcarAceite(sessaoId: string, conviteId: string, academiaId: string, papel: string) {
   try {
-    sessionStorage.setItem(chaveDoAceite(sessaoId, conviteId), academiaId);
+    sessionStorage.setItem(chaveDoAceite(sessaoId, conviteId), JSON.stringify({ academiaId, papel }));
   } catch {
     /* sem armazenamento: vale só a tela aberta */
   }
+}
+
+/** Valor da marca: `{academiaId, papel}`; uma marca antiga guardava só a academia. */
+function lerMarca(valor: string | null): { academiaId: string; papel?: string } | null {
+  if (!valor) return null;
+  try {
+    const v = JSON.parse(valor) as { academiaId?: unknown; papel?: unknown };
+    if (typeof v?.academiaId === "string") {
+      return { academiaId: v.academiaId, ...(typeof v.papel === "string" ? { papel: v.papel } : {}) };
+    }
+  } catch {
+    /* marca antiga */
+  }
+  return { academiaId: valor };
 }
 
 /** O aceite deste convite, enviado na sessão `sessaoId`, teve desfecho. */
@@ -374,7 +394,7 @@ export function esquecerAceite(conviteId: string, sessaoId: string | undefined) 
  * (retomarAceite): a repetição espera a tentativa em andamento. Marcas de
  * outra sessão desta aba são de uma sessão que já saiu e são esquecidas.
  */
-export async function aceiteNaAba(): Promise<{ conviteId: string; academiaId: string } | null> {
+export async function aceiteNaAba(): Promise<{ conviteId: string; academiaId: string; papel?: string } | null> {
   let chaves: string[];
   try {
     chaves = Object.keys(sessionStorage).filter((k) => k.startsWith(PREFIXO_ACEITE_NA_ABA));
@@ -386,8 +406,11 @@ export async function aceiteNaAba(): Promise<{ conviteId: string; academiaId: st
   if (sessaoId === undefined) return null;
   for (const k of chaves) {
     const [sessao, conviteId] = k.slice(PREFIXO_ACEITE_NA_ABA.length).split(":");
-    const academiaId = sessionStorage.getItem(k);
-    if (sessao === sessaoId && conviteId && academiaId) return { conviteId, academiaId };
+    const marca = lerMarca(sessionStorage.getItem(k));
+    if (sessao === sessaoId && conviteId && marca) {
+      if (marca.papel) papelDoAceite.set(conviteId, marca.papel);
+      return { conviteId, ...marca };
+    }
     if (sessao !== sessaoId) sessionStorage.removeItem(k);
   }
   return null;
@@ -800,14 +823,23 @@ export async function pedirLinkDeAcesso(email: string): Promise<{ sucesso: true 
 /** Recusas do aceite que não dizem se um aceite anterior deste convite gravou. */
 export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
 
-export async function aceitarConvite(conviteId: string, academiaId: string): Promise<Resultado> {
+/**
+ * Aceite conferido pelo papel mostrado (`convite_mudou` se outro dono o
+ * reenviou com outro papel). Sem `papel` (repetição), vale o da primeira
+ * tentativa deste convite; sem nenhum, não repete às cegas: `convite_mudou`,
+ * e a pessoa confere a lista e aceita de novo.
+ */
+export async function aceitarConvite(conviteId: string, academiaId: string, papel?: string): Promise<Resultado> {
   if (!supabase) return falha(null);
+  const papelVisto = papel ?? papelDoAceite.get(conviteId);
+  if (!papelVisto) return falha("convite_mudou");
+  papelDoAceite.set(conviteId, papelVisto);
   // Marca na aba antes do envio: se a página recarregar com o aceite a
   // caminho (ou a resposta se perder), a próxima carga repete o aceite.
   const sessaoId = (await idDaSessao().catch(() => null)) ?? undefined;
-  if (sessaoId) marcarAceite(sessaoId, conviteId, academiaId);
+  if (sessaoId) marcarAceite(sessaoId, conviteId, academiaId, papelVisto);
   try {
-    const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId });
+    const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId, p_papel_esperado: papelVisto });
     if (error) {
       const hint = hintDoPostgrest(error);
       // Recusa do banco: a transação foi desfeita. convite_invalido e

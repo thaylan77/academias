@@ -587,7 +587,7 @@ describe("convites: aceite a caminho guardado na aba (sessionStorage)", () => {
   it("aceite gravado com o refresh falhando: a recarga renova antes de tudo e o banco confirma", async () => {
     falso.rpc.mockResolvedValueOnce({ data: null, error: null });
     falso.refresh.mockResolvedValue({ error: { message: "rede" } });
-    expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: true, sessaoRenovada: false });
+    expect(await aceitarConvite("c1", "a", "professor")).toMatchObject({ sucesso: true, sessaoRenovada: false });
     expect(await aceiteNaAba()).toBeNull();
     expect(localStorage.getItem("honorteam:renovar-depois-da-senha:s1")).not.toBeNull();
 
@@ -605,26 +605,43 @@ describe("convites: aceite a caminho guardado na aba (sessionStorage)", () => {
       durante = sessionStorage.getItem(chave("s1", "c1"));
       return { data: null, error: { message: "rede" } };
     });
-    expect(await aceitarConvite("c1", "a")).toMatchObject({ sucesso: false, hint: null, sessaoId: "s1" });
-    expect(durante).toBe("a");
-    expect(await aceiteNaAba()).toEqual({ conviteId: "c1", academiaId: "a" });
+    expect(await aceitarConvite("c1", "a", "professor")).toMatchObject({ sucesso: false, hint: null, sessaoId: "s1" });
+    expect(JSON.parse(durante ?? "null")).toEqual({ academiaId: "a", papel: "professor" });
+    expect(await aceiteNaAba()).toEqual({ conviteId: "c1", academiaId: "a", papel: "professor" });
 
     falso.rpc.mockResolvedValueOnce({ data: null, error: null });
-    expect(await aceitarConvite("c1", "a")).toEqual({ sucesso: true, sessaoRenovada: true });
+    expect(await aceitarConvite("c1", "a", "professor")).toEqual({ sucesso: true, sessaoRenovada: true });
     expect(await aceiteNaAba()).toBeNull();
     expect(localStorage.length).toBe(0);
   });
 
   it("recusa definitiva tira a marca; convite_invalido e ja_membro deixam para meu_convite_aceito decidir", async () => {
     falso.rpc.mockResolvedValueOnce({ data: null, error: { hint: "academia_suspensa" } });
-    await aceitarConvite("c1", "a");
+    await aceitarConvite("c1", "a", "professor");
     expect(await aceiteNaAba()).toBeNull();
     for (const hint of ["convite_invalido", "ja_membro"]) {
       sessionStorage.clear();
       falso.rpc.mockResolvedValueOnce({ data: null, error: { hint } });
-      expect(await aceitarConvite("c1", "a")).toMatchObject({ hint, sessaoId: "s1" });
-      expect(await aceiteNaAba()).toEqual({ conviteId: "c1", academiaId: "a" });
+      expect(await aceitarConvite("c1", "a", "professor")).toMatchObject({ hint, sessaoId: "s1" });
+      expect(await aceiteNaAba()).toEqual({ conviteId: "c1", academiaId: "a", papel: "professor" });
     }
+  });
+
+  it("o aceite confere o papel mostrado; a repetição usa o da primeira tentativa", async () => {
+    falso.rpc.mockResolvedValueOnce({ data: null, error: { message: "rede" } });
+    await aceitarConvite("c7", "a", "professor");
+    expect(falso.rpc).toHaveBeenLastCalledWith("aceitar_convite", { p_convite_id: "c7", p_papel_esperado: "professor" });
+    // Repetição (resposta perdida, recarga): sem papel, vale o da tentativa.
+    falso.rpc.mockResolvedValueOnce({ data: null, error: { hint: "convite_mudou" } });
+    expect(await aceitarConvite("c7", "a")).toMatchObject({ sucesso: false, hint: "convite_mudou" });
+    expect(falso.rpc).toHaveBeenLastCalledWith("aceitar_convite", { p_convite_id: "c7", p_papel_esperado: "professor" });
+    // convite_mudou é definitivo (nada foi gravado): a marca sai.
+    expect(await aceiteNaAba()).toBeNull();
+  });
+
+  it("sem papel conhecido, não repete o aceite às cegas", async () => {
+    expect(await aceitarConvite("c-sem-papel", "a")).toMatchObject({ sucesso: false, hint: "convite_mudou" });
+    expect(falso.rpc).not.toHaveBeenCalled();
   });
 
   it("marca de outra sessão nesta aba (saiu e entrou): esquecida", async () => {

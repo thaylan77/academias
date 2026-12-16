@@ -205,7 +205,7 @@ membro, nem o contrário.
 | `ja_membro` | `criar_convite_interna`, `aceitar_convite` | o e-mail já é membro ativo da equipe nesta academia |
 | `convite_invalido` | `cancelar_convite`, `aceitar_convite`, `recusar_convite` | inexistente, de outra academia, não pendente, vencido (no aceite), de outro e-mail, ou de quem perdeu o acesso |
 | `convite_reenvio_cedo` | `criar_convite_interna` | menos de 60 segundos desde o último envio |
-| `convite_mudou` | `reenviar_convite_interna` | o convite reenviado pela lista não está mais pendente, é de outra academia ou mudou de papel (HTTP 409 na `convidar-membro`) |
+| `convite_mudou` | `reenviar_convite_interna`, `aceitar_convite(convite_id, papel_esperado)` | o convite reenviado pela lista não está mais pendente, é de outra academia ou mudou de papel (HTTP 409 na `convidar-membro`); no aceite, o papel do convite não é o que a tela mostrou |
 | `limite_convites` | `criar_convite_interna` | 30 convites novos na academia nas últimas 24 horas |
 | `senha_pendente` | `aceitar_convite` | conta criada ou protegida pelo convite e ainda sem senha definida |
 | `ultimo_dono` | gatilho de `membros_academia` | a alteração deixaria a academia sem dono ativo |
@@ -568,6 +568,14 @@ Implementado na issue #102:
   pela troca de papel, e o dono ou admin inativo sem e-mail não é
   reativado por aqui: a tela orienta convidar pelo e-mail, que confirma
   quem é a pessoa.
+- **Aceite conferido pelo papel**: `/painel/convites` manda no aceite o
+  papel que mostrou (`aceitar_convite(convite_id, papel_esperado)`). Se
+  outro dono reenviou o convite com outro papel (o id é o mesmo), o banco
+  recusa com `convite_mudou` depois das travas do aceite, nada é gravado, a
+  tela recarrega a lista com o papel novo e pede outro clique. As
+  repetições do aceite (resposta perdida, recarga da página) usam o papel
+  da primeira tentativa, guardado com a marca do aceite na aba; sem ele, o
+  aceite não é repetido às cegas.
 - **Senha trocada fora do fluxo** ("esqueci a senha" do Auth): o vínculo
   aceito por convite fica suspenso até uma prova nova. `/painel/convites`
   consulta `vinculo_espera_prova()` e, mesmo sem convite pendente, mostra
