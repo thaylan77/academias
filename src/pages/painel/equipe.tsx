@@ -308,7 +308,9 @@ export const EquipeSecao: React.FC = () => {
         )}
         {podeAqui && editando && (
           <TrocaDePapel
-            key={m.papel}
+            // O papel de quem opera também: rebaixado no meio, o formulário
+            // recomeça só com as opções que ainda pode atribuir.
+            key={`${m.papel}:${papelAtual}`}
             alvo={alvo}
             atual={m.papel as PapelEquipe}
             opcoes={papeisQueAtribui(papelAtual)}
@@ -476,6 +478,8 @@ const TrocaDePapel: React.FC<{
   aoSalvar: (papel: PapelEquipe) => void;
 }> = ({ alvo, atual, opcoes, ocupado, aoVoltar, aoSalvar }) => {
   const [papel, setPapel] = useState<PapelEquipe>(atual);
+  // Só salva um papel que ainda está entre as opções de quem opera.
+  const valido = opcoes.includes(papel);
   return (
     <span className="flex flex-wrap items-center gap-3">
       <select
@@ -490,7 +494,8 @@ const TrocaDePapel: React.FC<{
           <option key={p} value={p}>{ROTULO_PAPEL[p]}</option>
         ))}
       </select>
-      <Button size="sm" disabled={ocupado || papel === atual} onClick={() => aoSalvar(papel)}>Salvar</Button>
+      <Button size="sm" disabled={ocupado || papel === atual || !valido}
+        onClick={() => { if (valido) aoSalvar(papel); }}>Salvar</Button>
       <button type="button" className={acaoTexto} disabled={ocupado} onClick={aoVoltar}>Voltar</button>
     </span>
   );

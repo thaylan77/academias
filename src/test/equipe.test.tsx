@@ -144,6 +144,36 @@ describe("Painel: equipe", () => {
     expect(trocar).toHaveBeenCalledWith("acad-a", "u-prof", "admin");
   });
 
+  it("dono rebaixado a admin durante uma troca recusada: o formulário perde a opção dono e não reenvia", async () => {
+    const trocar = vi.spyOn(lib, "trocarPapel").mockResolvedValue({
+      sucesso: false,
+      hint: "sem_permissao",
+      mensagem: "Você não pode atribuir esse papel.",
+    });
+    montar("dono");
+    const prof = await grupo("Professores");
+    fireEvent.click(within(prof).getAllByRole("button", { name: /^Trocar o papel/ })[0]);
+    fireEvent.change(screen.getByRole("combobox", { name: /^Novo papel/ }), { target: { value: "dono" } });
+
+    // Rebaixado em outra sessão: a releitura depois da recusa traz admin.
+    vi.spyOn(painel, "listarMinhasAcademias").mockResolvedValue([
+      { academia_id: "acad-a", nome: "A", slug: "a", papel: "admin", ativa: true, fuso: "America/Fortaleza" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("option", { name: "Dono" })).not.toBeInTheDocument()
+    );
+    const combo = screen.queryByRole("combobox", { name: /^Novo papel/ });
+    if (combo) {
+      expect((combo as HTMLSelectElement).value).not.toBe("dono");
+      const salvar = screen.getByRole("button", { name: "Salvar" });
+      expect(salvar).toBeDisabled();
+      fireEvent.click(salvar);
+    }
+    expect(trocar).toHaveBeenCalledTimes(1);
+  });
+
   it("desativar pede confirmação e mostra o último dono pelo hint", async () => {
     const desativar = vi.spyOn(lib, "definirAtivo").mockResolvedValue({
       sucesso: false,

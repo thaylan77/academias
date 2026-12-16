@@ -249,13 +249,13 @@ export async function sairDoPainel(
       const { error } = await supabase.auth.signOut({ scope: escopo });
       return !error;
     }
-    const daSessao = async () => {
-      const { data } = await supabase!.auth.getSession();
-      const token = data.session?.access_token;
-      return token && sessaoDoToken(token) === sessaoEsperada ? token : null;
-    };
-    const token = await daSessao();
-    if (!token) return "sessao_trocada";
+    // Erro na leitura (token vencido e renovação sem rede): falha de saída,
+    // não troca de login. Só uma leitura bem-sucedida com outra sessão (ou
+    // nenhuma) é "sessao_trocada".
+    const { data, error: erroDaLeitura } = await supabase.auth.getSession();
+    if (erroDaLeitura) return false;
+    const token = data.session?.access_token;
+    if (!token || sessaoDoToken(token) !== sessaoEsperada) return "sessao_trocada";
     const { error } = await supabase.auth.admin.signOut(token, escopo);
     if (error) return false;
     // A sessão revogada sai deste navegador; outro login que entrou durante

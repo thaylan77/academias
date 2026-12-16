@@ -429,6 +429,16 @@ describe("Academias do login", () => {
       expect(cliente.auth.signOut).not.toHaveBeenCalled();
     });
 
+    it("leitura da sessão com erro (token vencido, sem rede): falha de saída, não troca de login", async () => {
+      const { cliente, admin } = comSessoes();
+      cliente.auth.getSession.mockResolvedValueOnce({ data: { session: null }, error: { message: "rede" } });
+      guardar("s1");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      expect(admin.signOut).not.toHaveBeenCalled();
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+    });
+
     it("revogação que falha: avisa (a sessão pode ter ficado)", async () => {
       const { cliente, admin } = comSessoes("s1");
       admin.signOut.mockResolvedValue({ data: null, error: { status: 0 } });
