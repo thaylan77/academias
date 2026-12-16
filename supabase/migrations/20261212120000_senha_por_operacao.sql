@@ -70,15 +70,15 @@ begin
   end if;
 
   -- Uma prova desta mesma sessão que ainda vale (a senha atual é a
-  -- comprovada) só é refeita pela operação que a gravou. Outra operação
-  -- (outra aba, com outra senha) ou uma chamada sem operação (a versão
-  -- anterior da concluir-senha) a substituiria sem a aba que a gravou saber.
-  -- Conferida antes da senha repetida, que reescreve v_atual, e recusada
-  -- depois dela: a senha atual continua com o hint senha_repetida.
+  -- comprovada) não é substituída por nenhuma chamada: nem de outra operação
+  -- (outra aba, com outra senha), nem sem operação (a versão anterior da
+  -- concluir-senha), nem da mesma operação com outra senha (a prova
+  -- continuaria com a operação, e quem confere pela operação daria por
+  -- gravada uma senha que já não é a atual). A repetição idêntica recebe
+  -- senha_repetida. Conferida antes da senha repetida, que reescreve v_atual,
+  -- e recusada depois dela.
   v_outra_prova := v_meta ->> 'senha_redefinida_sessao' = p_sessao::text
-                   and v_meta ->> 'senha_comprovada' = md5(coalesce(v_atual, ''))
-                   and not coalesce(p_operacao is not null
-                                    and v_meta ->> 'senha_operacao' = p_operacao::text, false);
+                   and v_meta ->> 'senha_comprovada' = md5(coalesce(v_atual, ''));
 
   -- A senha nova não pode ser a atual: quem já a conhecia (a conta pode ter
   -- sido criada com a confirmação de e-mail desligada) entraria de novo.

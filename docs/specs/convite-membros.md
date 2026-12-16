@@ -389,10 +389,11 @@ A função não grava em tabela de negócio fora de `criar_convite_interna`. O
   Sucesso: `{ ok: true }`, e o front renova a sessão.
   Cada envio leva uma operação (uuid gerado pelo front), gravada com a
   prova (`app_metadata.senha_operacao`). Uma prova da mesma sessão que
-  ainda vale (a senha atual é a comprovada) só é refeita pela operação que
-  a gravou: outra operação (outra aba, com outra senha) ou uma chamada sem
-  operação (versão anterior da função) recebe `senha_ja_definida`, sem
-  gravar. A senha atual repetida continua `senha_repetida`.
+  ainda vale (a senha atual é a comprovada) não é substituída: outra
+  operação (outra aba, com outra senha), uma chamada sem operação (versão
+  anterior da função) ou a mesma operação com outra senha recebem
+  `senha_ja_definida`, sem gravar. A senha atual repetida (inclusive a
+  repetição idêntica da mesma operação) continua `senha_repetida`.
   A senha vai só pela sessão que abriu a tela: o front lê o token e o
   `session_id` juntos, envia com esse token e, se o login mudou em outra
   aba, não envia (a tela pede para recarregar).

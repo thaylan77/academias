@@ -4,7 +4,7 @@
 -- que ainda vale.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(16);
 
 insert into public.academias (id, nome, slug, status) values
   ('e7f00000-0000-4000-8000-00000000000a', 'Senha por operação', 'senha-por-operacao', 'ativa');
@@ -43,13 +43,23 @@ select is((select (encrypted_password = extensions.crypt('senha-da-aba-a', encry
              from auth.users where id = 'e7f00000-0000-4000-8000-0000000000b1'),
   'true/e7f00000-0000-4000-8000-00000000aaaa', 'a recusa mantém a senha e a operação da aba A');
 
--- A mesma operação repetida segue (aqui recusada só por ser a senha atual).
+-- A mesma operação repetida com a mesma senha: senha_repetida.
 set local role service_role;
 select throws_ok($$select public.definir_senha_comprovada_interna('e7f00000-0000-4000-8000-0000000000b1',
     'e7f00000-0000-4000-8000-0000000006b1', 'senha-da-aba-a', null, 'e7f00000-0000-4000-8000-00000000aaaa')$$, 'P0001',
   'Escolha uma senha diferente da atual.',
-  'a mesma operação passa pela trava das abas');
+  'a repetição idêntica da mesma operação recebe senha_repetida');
+
+-- A mesma operação com outra senha: recusa, e a senha e a prova ficam.
+select throws_ok($select public.definir_senha_comprovada_interna('e7f00000-0000-4000-8000-0000000000b1',
+    'e7f00000-0000-4000-8000-0000000006b1', 'senha-trocada-na-mesma-operacao', null, 'e7f00000-0000-4000-8000-00000000aaaa')$, 'P0001',
+  'A senha desta sessão já foi criada em outra aba. Use a senha criada lá.',
+  'a mesma operação não troca uma senha comprovada que ainda vale');
 reset role;
+select is((select (encrypted_password = extensions.crypt('senha-da-aba-a', encrypted_password))::text
+                  || '/' || (raw_app_meta_data ->> 'senha_operacao')
+             from auth.users where id = 'e7f00000-0000-4000-8000-0000000000b1'),
+  'true/e7f00000-0000-4000-8000-00000000aaaa', 'o hash original e a operação ficam intactos');
 
 -- Senha trocada fora do fluxo: a prova deixou de valer, e uma nova operação
 -- da mesma sessão refaz a prova.
