@@ -439,6 +439,66 @@ describe("Academias do login", () => {
       expect(localStorage.getItem(CHAVE)).not.toBeNull();
     });
 
+    it("primeira saída revoga e perde a resposta; a segunda recebe session_not_found: conta como saída e limpa", async () => {
+      const { cliente, admin } = comSessoes("s1", "s1");
+      guardar("s1");
+      admin.signOut
+        .mockRejectedValueOnce(new Error("rede")) // o servidor revogou, a resposta se perdeu
+        .mockResolvedValueOnce({ data: null, error: { status: 403, code: "session_not_found" } });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+    });
+
+    it("session_not_found com outro login gravado durante a saída: a sessão nova fica", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      guardar("s1");
+      admin.signOut.mockImplementation(async () => {
+        guardar("s2");
+        return { data: null, error: { status: 403, code: "session_not_found" } };
+      });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(JSON.parse(localStorage.getItem(CHAVE)!).access_token).toBe(tokenDa("s2"));
+    });
+
+    it("token vencido e renovação recusada com refresh_token_not_found: a sessão esperada já saiu", async () => {
+      const { cliente, admin } = comSessoes();
+      cliente.auth.getSession.mockResolvedValueOnce({
+        data: { session: null },
+        error: { status: 400, code: "refresh_token_not_found" },
+      });
+      guardar("s1");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(true);
+      expect(admin.signOut).not.toHaveBeenCalled();
+      expect(localStorage.getItem(CHAVE)).toBeNull();
+    });
+
+    it("renovação recusada de outra sessão guardada, ou refresh_token_already_used: falha de saída", async () => {
+      const { cliente } = comSessoes();
+      cliente.auth.getSession
+        .mockResolvedValueOnce({ data: { session: null }, error: { status: 400, code: "refresh_token_not_found" } })
+        .mockResolvedValueOnce({ data: { session: null }, error: { status: 400, code: "refresh_token_already_used" } });
+      guardar("s2");
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      guardar("s1");
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+    });
+
+    it("revogação com outro erro de autorização: continua falha", async () => {
+      const { cliente, admin } = comSessoes("s1");
+      guardar("s1");
+      admin.signOut.mockResolvedValue({ data: null, error: { status: 403, code: "bad_jwt" } });
+      const lib = await carregarComCliente(cliente);
+      expect(await lib.sairDoPainel("global", "s1")).toBe(false);
+      expect(localStorage.getItem(CHAVE)).not.toBeNull();
+    });
+
     it("revogação que falha: avisa (a sessão pode ter ficado)", async () => {
       const { cliente, admin } = comSessoes("s1");
       admin.signOut.mockResolvedValue({ data: null, error: { status: 0 } });

@@ -252,12 +252,26 @@ export async function sairDoPainel(
     // Erro na leitura (token vencido e renovação sem rede): falha de saída,
     // não troca de login. Só uma leitura bem-sucedida com outra sessão (ou
     // nenhuma) é "sessao_trocada".
+    // Guardada antes da leitura: com o token vencido, a leitura renova, e o
+    // SDK apaga a sessão se a renovação for recusada de vez.
+    const guardadaAntes = sessaoGuardada();
     const { data, error: erroDaLeitura } = await supabase.auth.getSession();
-    if (erroDaLeitura) return false;
+    if (erroDaLeitura) {
+      // Renovação recusada porque a sessão esperada já não existe no
+      // servidor (uma saída anterior revogou e a resposta se perdeu): a
+      // saída já aconteceu. Qualquer outro erro é falha de saída.
+      if (guardadaAntes !== sessaoEsperada || !sessaoNaoExisteMais(erroDaLeitura)) return false;
+      limparSessaoGuardadaSeFor(sessaoEsperada);
+      return true;
+    }
     const token = data.session?.access_token;
     if (!token || sessaoDoToken(token) !== sessaoEsperada) return "sessao_trocada";
     const { error } = await supabase.auth.admin.signOut(token, escopo);
-    if (error) return false;
+    // session_not_found: o token é da sessão esperada, e o servidor diz que
+    // ela não existe mais. Uma saída anterior revogou e a resposta se
+    // perdeu; a gravação atrasada da senha já não acha a sessão. Conta como
+    // saída feita, para a tela seguir para o link novo.
+    if (error && !sessaoNaoExisteMais(error)) return false;
     // A sessão revogada sai deste navegador; outro login que entrou durante
     // a saída fica. Sem chamar o signOut local do SDK, que leria a sessão
     // corrente: confere e apaga a guardada numa só operação síncrona.
@@ -265,6 +279,30 @@ export async function sairDoPainel(
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * O Auth disse que a sessão não existe mais: session_not_found (token de
+ * sessão revogada) ou refresh_token_not_found (a revogação apaga os refresh
+ * tokens). Fora daqui fica refresh_token_already_used, que pode ser só outra
+ * aba renovando a mesma sessão, ainda viva.
+ */
+function sessaoNaoExisteMais(erro: unknown): boolean {
+  const codigo = (erro as { code?: unknown } | null)?.code;
+  return codigo === "session_not_found" || codigo === "refresh_token_not_found";
+}
+
+/** session_id da sessão guardada no navegador, ou null. */
+function sessaoGuardada(): string | null {
+  const chave = (supabase?.auth as unknown as { storageKey?: string } | undefined)?.storageKey;
+  if (!chave) return null;
+  try {
+    const guardada = localStorage.getItem(chave);
+    const token = guardada ? JSON.parse(guardada)?.access_token : null;
+    return typeof token === "string" ? sessaoDoToken(token) : null;
+  } catch {
+    return null;
   }
 }
 
