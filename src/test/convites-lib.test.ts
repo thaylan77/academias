@@ -415,6 +415,22 @@ describe("convites: senha sem resposta guardada no navegador (sobrevive à recar
     expect(marcas("s1")).toHaveLength(1);
   });
 
+  it("navegador recusa gravar a marca (cota cheia): a senha não sai", async () => {
+    const gravar = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("cheio", "QuotaExceededError");
+    });
+    try {
+      expect(await definirSenha("senha-forte-1")).toMatchObject({
+        sucesso: false,
+        hint: "sem_armazenamento",
+        mensagem: expect.stringMatching(/nada foi enviado/),
+      });
+    } finally {
+      gravar.mockRestore();
+    }
+    expect(falso.invoke).not.toHaveBeenCalled();
+  });
+
   it("envia com o token lido junto com a sessão; login trocado em outra aba ou sem sessão: não envia", async () => {
     falso.token.valor = tokenCom({ session_id: "s1", amr: [{ method: "otp", timestamp: LINK }] });
     falso.invoke.mockResolvedValue({ data: {}, error: null });

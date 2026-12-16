@@ -117,6 +117,8 @@ const MENSAGEM_DO_HINT: Record<string, string> = {
   sessao_trocada: "O login mudou em outra aba. Recarregue a página para continuar com o login atual.",
   // aceite e recusa
   convite_invalido: "Este convite não vale mais. Peça um novo à academia.",
+  sem_armazenamento:
+    "O navegador não deixou guardar o andamento, e nada foi enviado. Saia do modo privado ou libere espaço no navegador e tente de novo.",
   convite_mudou: "Este convite mudou de papel desde que a lista foi aberta. Confira o papel e aceite de novo.",
   ja_membro: "Você já faz parte da equipe desta academia.",
   academia_suspensa: "A assinatura desta academia está suspensa. Fale com a academia.",
@@ -527,11 +529,13 @@ function marcasDaSenha(): MarcaDaSenha[] {
   }
 }
 
-function marcar(sessaoId: string, operacao: string) {
+/** Grava a marca da senha; false se o navegador recusou (sem armazenamento, cota cheia). */
+function marcar(sessaoId: string, operacao: string): boolean {
   try {
     localStorage.setItem(chaveDaSenha(sessaoId, operacao), String(Date.now()));
+    return true;
   } catch {
-    /* sem armazenamento: vale só a tela aberta */
+    return false;
   }
 }
 
@@ -724,7 +728,9 @@ export async function definirSenha(senha: string, sessaoDaTela?: string): Promis
   // A operação deste envio vai com a senha e fica na prova: depois de uma
   // resposta perdida, só a prova desta operação dá a senha por gravada.
   const operacao = crypto.randomUUID();
-  marcar(sessaoId, operacao);
+  // Sem a marca gravada, uma recarga com a senha a caminho liberaria outra
+  // senha na mesma sessão: a senha também não sai.
+  if (!marcar(sessaoId, operacao)) return falha("sem_armazenamento");
   try {
     const { error } = await supabase.functions.invoke("concluir-senha", {
       body: { senha, operacao },
@@ -836,8 +842,6 @@ export async function pedirLinkDeAcesso(email: string): Promise<{ sucesso: true 
   }
 }
 
-const MSG_SEM_ARMAZENAMENTO =
-  "O navegador não deixou guardar o andamento do aceite, e ele não foi enviado. Saia do modo privado ou libere espaço no navegador e tente de novo.";
 const MSG_SESSAO_ILEGIVEL = "Não foi possível conferir a sua sessão, e o aceite não foi enviado. Verifique a conexão e tente de novo.";
 
 /** Recusas do aceite que não dizem se um aceite anterior deste convite gravou. */
@@ -868,7 +872,7 @@ export async function aceitarConvite(conviteId: string, academiaId: string, pape
   // Sem a marca gravada, uma recarga com o aceite a caminho não o acharia (e
   // a recusa ficaria liberada): o aceite também não sai.
   if (!marcarAceite(sessaoId, conviteId, academiaId, papelVisto)) {
-    return { sucesso: false, mensagem: MSG_SEM_ARMAZENAMENTO, hint: "sem_armazenamento" };
+    return falha("sem_armazenamento");
   }
   try {
     const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId, p_papel_esperado: papelVisto });
