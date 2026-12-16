@@ -501,14 +501,20 @@ export const ConvitesTela: React.FC<{
 
   // O banco confirmou a academia suspensa: as ações saem da linha antes de
   // reler a lista, e ficam fora se a releitura falhar.
-  const suspensaNoBanco = async (c: MeuConvite, mensagem: string) => {
+  // Suspensão confirmada pelo servidor: os convites da academia ficam sem
+  // ações antes da releitura, que pode falhar e manter a tela anterior.
+  const marcarSuspensa = (academiaId: string) => {
     setRecusando(null);
     geracao.current++;
     setEstado((e) =>
       e.fase === "pronto"
-        ? { ...e, convites: e.convites.map((x) => (x.academia_id === c.academia_id ? { ...x, academia_ativa: false } : x)) }
+        ? { ...e, convites: e.convites.map((x) => (x.academia_id === academiaId ? { ...x, academia_ativa: false } : x)) }
         : e,
     );
+  };
+
+  const suspensaNoBanco = async (c: MeuConvite, mensagem: string) => {
+    marcarSuspensa(c.academia_id);
     await carregar(true);
     setAviso({ linha: c.convite_id, tipo: "erro", texto: mensagem });
   };
@@ -695,6 +701,7 @@ export const ConvitesTela: React.FC<{
       const academiaId = p.tipo === "senha" ? undefined : p.academiaId;
       let fim = "falhou" as "renovou" | "falhou" | "nao_gravado" | "incerto";
       let recusa = "";
+      let hintDaRecusa: string | null = null;
       await gravando(async () => {
         if (p.tipo === "incerto") {
           const res = await retomarAceite(p.conviteId, p.academiaId);
@@ -705,6 +712,7 @@ export const ConvitesTela: React.FC<{
           if (!res.sucesso) {
             fim = "nao_gravado";
             recusa = res.mensagem;
+            hintDaRecusa = res.hint;
             return null;
           }
           fim = res.sessaoRenovada ? "renovou" : "falhou";
@@ -720,6 +728,8 @@ export const ConvitesTela: React.FC<{
       }
       if (fim === "nao_gravado") {
         setPendente(null);
+        // Como no aceite: suspensão confirmada tira as ações antes de reler.
+        if (hintDaRecusa === "academia_suspensa" && academiaId) marcarSuspensa(academiaId);
         await carregar(true);
         setAviso({ linha: "geral", tipo: "erro", texto: recusa });
         return;

@@ -826,6 +826,25 @@ describe("Painel: /painel/convites", () => {
     expect(pendente).toHaveBeenCalled();
   });
 
+  it("retomada do aceite incerto recusada por suspensão: as ações saem, mesmo se a releitura falhar", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    vi.spyOn(lib, "aceiteNaAba").mockResolvedValue({ conviteId: "c1", academiaId: "acad-leao", papel: "professor" });
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({
+      sucesso: false,
+      hint: "academia_suspensa",
+      mensagem: "A assinatura desta academia está suspensa. Fale com a academia.",
+    });
+    montar();
+
+    expect(await screen.findByText(/A conexão caiu durante o aceite do convite/)).toBeInTheDocument();
+    vi.mocked(lib.listarMeusConvites).mockRejectedValue(new Error("rede"));
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+
+    expect(await screen.findByText(/está suspensa. O convite só pode ser respondido/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Aceitar o convite/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Recusar o convite/ })).not.toBeInTheDocument();
+  });
+
   it("recarregada com um aceite desta aba a caminho: trava e oferece repetir o aceite", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     vi.spyOn(lib, "aceiteNaAba").mockResolvedValue({ conviteId: "c1", academiaId: "acad-leao" });
