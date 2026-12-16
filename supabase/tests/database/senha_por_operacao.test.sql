@@ -51,8 +51,8 @@ select throws_ok($$select public.definir_senha_comprovada_interna('e7f00000-0000
   'a repetição idêntica da mesma operação recebe senha_repetida');
 
 -- A mesma operação com outra senha: recusa, e a senha e a prova ficam.
-select throws_ok($select public.definir_senha_comprovada_interna('e7f00000-0000-4000-8000-0000000000b1',
-    'e7f00000-0000-4000-8000-0000000006b1', 'senha-trocada-na-mesma-operacao', null, 'e7f00000-0000-4000-8000-00000000aaaa')$, 'P0001',
+select throws_ok($$select public.definir_senha_comprovada_interna('e7f00000-0000-4000-8000-0000000000b1',
+    'e7f00000-0000-4000-8000-0000000006b1', 'senha-trocada-na-mesma-operacao', null, 'e7f00000-0000-4000-8000-00000000aaaa')$$, 'P0001',
   'A senha desta sessão já foi criada em outra aba. Use a senha criada lá.',
   'a mesma operação não troca uma senha comprovada que ainda vale');
 reset role;
