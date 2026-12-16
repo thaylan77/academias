@@ -127,7 +127,7 @@ describe("Painel: equipe", () => {
 
     fireEvent.click(within(prof).getByRole("button", { name: /^Cancelar o convite/ }));
     await waitFor(() => expect(within(prof).getByRole("status")).toHaveTextContent("Convite cancelado."));
-    expect(cancelar).toHaveBeenCalledWith("c-ana");
+    expect(cancelar).toHaveBeenCalledWith("c-ana", "professor");
   });
 
   it("troca o papel de um membro", async () => {
@@ -223,6 +223,17 @@ describe("Painel: equipe", () => {
     fireEvent.click(within(dono).getByRole("button", { name: /^Reenviar o convite de socio/ }));
     await waitFor(() => expect(within(dono).getByRole("alert")).toHaveTextContent("mudou desde que a lista foi aberta"));
     expect(lib.convidar).toHaveBeenCalledWith("acad-a", "socio@x.test", "dono", "c-dono");
+    await waitFor(() => expect(vi.mocked(lib.listarConvitesPendentes).mock.calls.length).toBeGreaterThan(antes));
+  });
+
+  it("cancelar um convite reenviado com outro papel: avisa e recarrega a lista", async () => {
+    const cancelar = vi.spyOn(lib, "cancelarConvite").mockResolvedValue({ sucesso: false, mensagem: lib.mensagemDoHint("convite_mudou") });
+    montar("dono");
+    const prof = await grupo("Professores");
+    const antes = vi.mocked(lib.listarConvitesPendentes).mock.calls.length;
+    fireEvent.click(within(prof).getByRole("button", { name: /^Cancelar o convite de ana/ }));
+    await waitFor(() => expect(within(prof).getByRole("alert")).toHaveTextContent("mudou desde que a lista foi aberta"));
+    expect(cancelar).toHaveBeenCalledWith("c-ana", "professor");
     await waitFor(() => expect(vi.mocked(lib.listarConvitesPendentes).mock.calls.length).toBeGreaterThan(antes));
   });
 

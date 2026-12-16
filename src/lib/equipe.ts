@@ -179,10 +179,11 @@ export async function convidar(
   }
 }
 
-export async function cancelarConvite(conviteId: string): Promise<Resultado> {
+/** Cancela o convite visto na lista: `convite_mudou` se ele foi reenviado com outro papel. */
+export async function cancelarConvite(conviteId: string, papel: PapelEquipe): Promise<Resultado> {
   if (!supabase) return { sucesso: false, mensagem: "O painel precisa de conexão com o servidor." };
   try {
-    const { error } = await supabase.rpc("cancelar_convite", { p_convite_id: conviteId });
+    const { error } = await supabase.rpc("cancelar_convite", { p_convite_id: conviteId, p_papel_esperado: papel });
     if (error) return { sucesso: false, mensagem: mensagemDoHint(hintDoPostgrest(error)) };
     return { sucesso: true };
   } catch {

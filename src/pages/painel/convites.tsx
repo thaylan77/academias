@@ -515,14 +515,16 @@ export const ConvitesTela: React.FC<{
 
   const recusar = (c: MeuConvite) =>
     executar(async () => {
-      const res = await recusarConvite(c.convite_id);
+      const res = await recusarConvite(c.convite_id, c.papel);
       setRecusando(null);
       if (tratarSemSessao(res)) return;
       if (!res.sucesso && res.hint === "academia_suspensa") {
         await suspensaNoBanco(c, res.mensagem);
         return;
       }
-      if (res.sucesso || res.hint === "convite_invalido") {
+      if (res.sucesso || res.hint === "convite_invalido" || res.hint === "convite_mudou") {
+        // convite_mudou: a lista volta com o papel novo, e recusar pede outra
+        // confirmação.
         await carregar(true);
         setAviso({
           linha: "geral",

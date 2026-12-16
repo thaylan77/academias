@@ -361,7 +361,7 @@ export const EquipeSecao: React.FC = () => {
               {valido ? "Reenviar" : "Convidar de novo"}
             </button>
             <button type="button" className={acaoTexto} disabled={ocupado} aria-label={`Cancelar o convite de ${c.email}`}
-              onClick={() => executar(linha, () => cancelarConvite(c.id), "Convite cancelado.")}>
+              onClick={() => executar(linha, () => cancelarConvite(c.id, c.papel), "Convite cancelado.")}>
               Cancelar
             </button>
           </span>

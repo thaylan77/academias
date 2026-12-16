@@ -283,6 +283,22 @@ describe("Painel: /painel/convites", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("entre pelo link que chegou no seu e-mail");
   });
 
+  it("recusa de um convite reenviado com outro papel: nada é recusado, a lista mostra o papel novo", async () => {
+    vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
+    const recusar = vi.spyOn(lib, "recusarConvite").mockResolvedValue({
+      sucesso: false, hint: "convite_mudou", mensagem: "Este convite mudou de papel desde que a lista foi aberta. Confira o papel e aceite de novo.",
+    });
+    montar();
+    fireEvent.click(await screen.findByRole("button", { name: /^Recusar o convite/ }));
+    vi.mocked(lib.listarMeusConvites).mockResolvedValue([{ ...CONVITE, papel: "admin" }]);
+    const lista = screen.getByRole("list", { name: "Convites pendentes" });
+    fireEvent.click(within(lista).getByRole("button", { name: /^Confirmar a recusa/ }));
+
+    expect(await screen.findByText(/mudou de papel desde que a lista foi aberta/)).toBeInTheDocument();
+    expect(await screen.findByText(/quer você na equipe como admin/)).toBeInTheDocument();
+    expect(recusar).toHaveBeenCalledWith("c1", "professor");
+  });
+
   it("recusar pede confirmação e recarrega a lista", async () => {
     vi.spyOn(lib, "situacaoDaConta").mockResolvedValue({ sessao: true, definirSenha: false });
     const recusar = vi.spyOn(lib, "recusarConvite").mockResolvedValue({ sucesso: true, sessaoRenovada: true });
@@ -295,7 +311,7 @@ describe("Painel: /painel/convites", () => {
     fireEvent.click(within(lista).getByRole("button", { name: /^Confirmar a recusa/ }));
 
     await waitFor(() => expect(screen.getByText("Nenhum convite pendente para o seu e-mail.")).toBeInTheDocument());
-    expect(recusar).toHaveBeenCalledWith("c1");
+    expect(recusar).toHaveBeenCalledWith("c1", "professor");
     expect(screen.getByRole("status")).toHaveTextContent("Convite de Academia Leão recusado.");
   });
 

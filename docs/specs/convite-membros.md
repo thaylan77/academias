@@ -205,7 +205,7 @@ membro, nem o contrário.
 | `ja_membro` | `criar_convite_interna`, `aceitar_convite` | o e-mail já é membro ativo da equipe nesta academia |
 | `convite_invalido` | `cancelar_convite`, `aceitar_convite`, `recusar_convite` | inexistente, de outra academia, não pendente, vencido (no aceite), de outro e-mail, ou de quem perdeu o acesso |
 | `convite_reenvio_cedo` | `criar_convite_interna` | menos de 60 segundos desde o último envio |
-| `convite_mudou` | `reenviar_convite_interna`, `aceitar_convite(convite_id, papel_esperado)` | o convite reenviado pela lista não está mais pendente, é de outra academia ou mudou de papel (HTTP 409 na `convidar-membro`); no aceite, o papel do convite não é o que a tela mostrou |
+| `convite_mudou` | `reenviar_convite_interna`, e `aceitar_convite`, `recusar_convite` e `cancelar_convite` com `papel_esperado` | o convite reenviado pela lista não está mais pendente, é de outra academia ou mudou de papel (HTTP 409 na `convidar-membro`); no aceite, o papel do convite não é o que a tela mostrou |
 | `limite_convites` | `criar_convite_interna` | 30 convites novos na academia nas últimas 24 horas |
 | `senha_pendente` | `aceitar_convite` | conta criada ou protegida pelo convite e ainda sem senha definida |
 | `ultimo_dono` | gatilho de `membros_academia` | a alteração deixaria a academia sem dono ativo |
@@ -575,7 +575,10 @@ Implementado na issue #102:
   tela recarrega a lista com o papel novo e pede outro clique. As
   repetições do aceite (resposta perdida, recarga da página) usam o papel
   da primeira tentativa, guardado com a marca do aceite na aba; sem ele, o
-  aceite não é repetido às cegas.
+  aceite não é repetido às cegas. Recusar (nesta tela) e cancelar (na
+  Equipe) também mandam o papel mostrado: um convite reenviado com outro
+  papel não é encerrado sem ser visto, a lista recarrega e a ação pede
+  outra confirmação.
 - **Senha trocada fora do fluxo** ("esqueci a senha" do Auth): o vínculo
   aceito por convite fica suspenso até uma prova nova. `/painel/convites`
   consulta `vinculo_espera_prova()` e, mesmo sem convite pendente, mostra

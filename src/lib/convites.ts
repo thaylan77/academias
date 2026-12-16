@@ -868,10 +868,11 @@ export async function aceiteGravado(conviteId: string, academiaId: string, sessa
   return confirmarAceite(academiaId);
 }
 
-export async function recusarConvite(conviteId: string): Promise<Resultado> {
+/** Recusa o convite visto: `convite_mudou` se ele foi reenviado com outro papel. */
+export async function recusarConvite(conviteId: string, papel: string): Promise<Resultado> {
   if (!supabase) return falha(null);
   try {
-    const { error } = await supabase.rpc("recusar_convite", { p_convite_id: conviteId });
+    const { error } = await supabase.rpc("recusar_convite", { p_convite_id: conviteId, p_papel_esperado: papel });
     if (error) return falha(hintDoPostgrest(error));
   } catch {
     return falha(null);
