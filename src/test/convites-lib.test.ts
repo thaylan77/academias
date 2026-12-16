@@ -639,6 +639,19 @@ describe("convites: aceite a caminho guardado na aba (sessionStorage)", () => {
     expect(await aceiteNaAba()).toBeNull();
   });
 
+  it("sem conseguir ler a sessão, o aceite não sai (nada a marcar, nada enviado)", async () => {
+    falso.antesDaSessao.fn = () => {
+      throw new Error("rede");
+    };
+    try {
+      expect(await aceitarConvite("c8", "a", "professor")).toMatchObject({ sucesso: false, hint: "sessao_ilegivel" });
+    } finally {
+      falso.antesDaSessao.fn = null;
+    }
+    expect(falso.rpc).not.toHaveBeenCalled();
+    expect(sessionStorage.length).toBe(0);
+  });
+
   it("sem papel conhecido, não repete o aceite às cegas", async () => {
     expect(await aceitarConvite("c-sem-papel", "a")).toMatchObject({ sucesso: false, hint: "convite_mudou" });
     expect(falso.rpc).not.toHaveBeenCalled();
@@ -687,6 +700,37 @@ describe("convites: renovarSeFaltar (carga do painel; o banco diz o que falta)",
     falso.rpc.mockReset();
   });
   afterEach(() => vi.useRealTimers());
+
+  it("renovação marcada: uma segunda leitura da sessão que falharia não faz pular o refresh", async () => {
+    localStorage.setItem("honorteam:renovar-depois-da-senha:s1", String(Date.now()));
+    falso.token.valor = tokenCom({ session_id: "s1" });
+    let leituras = 0;
+    falso.antesDaSessao.fn = () => {
+      leituras++;
+      if (leituras > 1) throw new Error("rede");
+    };
+    try {
+      precisa(false);
+      await expect(renovarSeFaltar()).resolves.toBe(true);
+      expect(falso.refresh).toHaveBeenCalled();
+      expect(localStorage.getItem("honorteam:renovar-depois-da-senha:s1")).toBeNull();
+    } finally {
+      falso.antesDaSessao.fn = null;
+      localStorage.clear();
+    }
+  });
+
+  it("leitura da sessão que falha: não abre o painel sem saber (pede para atualizar)", async () => {
+    falso.antesDaSessao.fn = () => {
+      throw new Error("rede");
+    };
+    try {
+      await expect(renovarSeFaltar()).resolves.toBe(false);
+      expect(falso.rpc).not.toHaveBeenCalled();
+    } finally {
+      falso.antesDaSessao.fn = null;
+    }
+  });
 
   it("sem sessão (quem ainda vai entrar): não renova e segue para o login", async () => {
     falso.semSessao.valor = true;

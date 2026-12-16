@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { ConvitesTela, decidirRecusaDoAceite } from "../pages/painel/convites";
+import { ConvitesTela, decidirRecusaDoAceite, retomarAceite } from "../pages/painel/convites";
 import * as lib from "../lib/convites";
 
 const CONVITE: lib.MeuConvite = {
@@ -892,6 +892,11 @@ describe("Painel: /painel/convites", () => {
 
 describe("convites: aceite confirmado depois de uma resposta perdida", () => {
   beforeEach(() => vi.restoreAllMocks());
+
+  it("repetição sem conseguir ler a sessão: continua incerta (a marca e a trava da recusa ficam)", async () => {
+    vi.spyOn(lib, "aceitarConvite").mockResolvedValue({ sucesso: false, hint: "sessao_ilegivel", mensagem: "x" });
+    expect(await retomarAceite("c1", "a")).toBeNull();
+  });
 
   it("passa pela mesma transição do aceite normal (marca de renovação da sessão da tentativa)", async () => {
     vi.spyOn(lib, "meuConviteAceito").mockResolvedValue(true);

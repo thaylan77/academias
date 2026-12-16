@@ -295,13 +295,25 @@ async function refreshComPrazo(): Promise<boolean> {
 
 export async function renovarSeFaltar(): Promise<boolean> {
   if (!supabase) return true;
-  // Sem sessão não há o que renovar: a carga segue para o login.
-  const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
-  if (!erroSessao && !sessao?.session) return true;
+  // Sem sessão não há o que renovar: a carga segue para o login. Uma leitura
+  // que falha não é "sem sessão" nem "nada a renovar": o painel pede para
+  // atualizar (a marca de renovação pode estar lá).
+  let token: string | undefined;
+  try {
+    const { data: sessao, error: erroSessao } = await supabase.auth.getSession();
+    if (erroSessao) return false;
+    if (!sessao?.session) return true;
+    token = sessao.session.access_token;
+  } catch {
+    return false;
+  }
   // Senha gravada nesta sessão sem a renovação confirmada: renova antes de
-  // tudo (até 2 vezes); sem conseguir, o painel pede para atualizar.
-  const atual = await sessaoDoToken().catch(() => null);
-  if (atual && renovacaoPendente(atual.sessaoId)) {
+  // tudo (até 2 vezes); sem conseguir, o painel pede para atualizar. O id
+  // vem do mesmo token lido acima (sem uma segunda leitura que possa falhar).
+  const claims = token ? claimsDoToken(token) : null;
+  if (typeof claims?.session_id !== "string") return false;
+  const atual = { sessaoId: claims.session_id };
+  if (renovacaoPendente(atual.sessaoId)) {
     let renovou = false;
     for (let tentativa = 0; tentativa < 2 && !renovou; tentativa++) {
       if (tentativa > 0) await esperar(ESPERA_ENTRE_TENTATIVAS_MS);
@@ -822,6 +834,8 @@ export async function pedirLinkDeAcesso(email: string): Promise<{ sucesso: true 
   }
 }
 
+const MSG_SESSAO_ILEGIVEL = "Não foi possível conferir a sua sessão, e o aceite não foi enviado. Verifique a conexão e tente de novo.";
+
 /** Recusas do aceite que não dizem se um aceite anterior deste convite gravou. */
 export const RECUSAS_QUE_PEDEM_CONFERENCIA = ["convite_invalido", "ja_membro"];
 
@@ -837,9 +851,17 @@ export async function aceitarConvite(conviteId: string, academiaId: string, pape
   if (!papelVisto) return falha("convite_mudou");
   papelDoAceite.set(conviteId, papelVisto);
   // Marca na aba antes do envio: se a página recarregar com o aceite a
-  // caminho (ou a resposta se perder), a próxima carga repete o aceite.
-  const sessaoId = (await idDaSessao().catch(() => null)) ?? undefined;
-  if (sessaoId) marcarAceite(sessaoId, conviteId, academiaId, papelVisto);
+  // caminho (ou a resposta se perder), a próxima carga repete o aceite. Sem
+  // saber a sessão não há marca, então o aceite nem sai: nada foi enviado, e
+  // a recusa nunca fica liberada com um aceite a caminho.
+  let sessaoId: string | null;
+  try {
+    sessaoId = await idDaSessao();
+  } catch {
+    return { sucesso: false, mensagem: MSG_SESSAO_ILEGIVEL, hint: "sessao_ilegivel" };
+  }
+  if (!sessaoId) return falha("sem_sessao");
+  marcarAceite(sessaoId, conviteId, academiaId, papelVisto);
   try {
     const { error } = await supabase.rpc("aceitar_convite", { p_convite_id: conviteId, p_papel_esperado: papelVisto });
     if (error) {
